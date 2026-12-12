@@ -1,7 +1,10 @@
 configuration:
+  serial_device:
+    name: "Adaptateur série Optolink/UART"
+    description: "Seul le périphérique série choisi est accessible. Laisser vide en mode distant ou Optolink réseau."
   tty:
-    name: "TTY"
-    description: "Nom du port USB utilisé pour communiquer avec la chaudière."
+    name: "TTY / Optolink réseau"
+    description: "Adresse réseau host:port ; pour USB/UART local, utiliser le sélecteur de périphérique."
   refresh:
     name: "Intervalle par défaut"
     description: "Intervalle de lecture par défaut en secondes pour les commandes sans intervalle individuel."

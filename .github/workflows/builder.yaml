@@ -2,10 +2,12 @@ name: Builder
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'security/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '15 4 * * 1'
 
 permissions:
   contents: read
@@ -25,27 +27,30 @@ jobs:
             platform: linux/arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: docker/setup-buildx-action@v4.4.0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
       - name: Build image
-        uses: docker/build-push-action@v7.4.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./vcontrold
           platforms: ${{ matrix.platform }}
           load: true
+          pull: true
+          no-cache: true
           tags: vcontrol-audit:local
           build-args: |
             BUILD_ARCH=${{ matrix.arch }}
             BUILD_VERSION=ci
-          cache-from: type=gha,scope=vcontrol-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=vcontrol-${{ matrix.arch }}
+      - name: Record installed Debian packages
+        run: docker run --rm --entrypoint dpkg-query vcontrol-audit:local -W
       - name: Run regression and runtime tests
         run: |
           bash tests/run.sh
           docker build -f tests/Dockerfile -t vcontrol-audit:tests .
-          docker run --rm vcontrol-audit:tests
+          docker run --rm --cap-drop NET_RAW --cap-drop MKNOD --cap-drop AUDIT_WRITE --cap-drop SETFCAP vcontrol-audit:tests
           bash tests/container_smoke.sh
           docker run --rm --entrypoint bash vcontrol-audit:tests -c \
             'shellcheck -s bash -e SC1091,SC2034 /etc/services.d/*.sh /etc/services.d/*/run /etc/services.d/*/finish'

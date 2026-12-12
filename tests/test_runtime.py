@@ -232,6 +232,30 @@ class RuntimeTests(unittest.TestCase):
         wait_for(lambda: "Failed to execute" in log.read_text())
         self.assertNotIn("executed successfully", log.read_text())
 
+    def test_setter_json_success_and_error_contract(self):
+        # Exercise the actual bundled vclient, not a mock JSON response.
+        self.boiler.apply_setter = True
+        result = subprocess.run(
+            ["vclient", "-h", "127.0.0.1", "-p", "3002", "-J",
+             "-c", "setTempWWsoll 45"],
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reply = json.loads(result.stdout)
+        self.assertEqual(len(reply), 1)
+        self.assertIn("error", reply[0])
+        self.assertIn(reply[0]["error"], ("", None))
+        self.boiler.apply_setter = False
+        self.boiler.value = "ERR: command unknown"
+        rejected = subprocess.run(
+            ["vclient", "-h", "127.0.0.1", "-p", "3002", "-J",
+             "-c", "setUnknown 1"],
+            capture_output=True, text=True, timeout=5,
+        )
+        error = json.loads(rejected.stdout)[0]["error"]
+        self.assertIsInstance(error, str)
+        self.assertTrue(error)
+
     def start_readback_test(self):
         self.options["commands"] = ["getTempWWsoll:FLOAT:300"]
         self.write_options()

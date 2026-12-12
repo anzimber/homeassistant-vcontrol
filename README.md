@@ -13,7 +13,7 @@ This repository contains the following add-ons
 
 ## Development
 
-The extension is a Bashio/s6 bridge around upstream vcontrold 0.98.12. Runtime data
+The app is a Bashio/s6 bridge around the maintainer fork of vcontrold, based on upstream 0.98.36 and pinned to the exact commit specified in `vcontrold/Dockerfile`. The fork has no tagged release; its commit is recorded in image metadata. Runtime data
 is stored in `/run/vcontrold`; custom XML files remain in the mapped config folders.
 
 Run the fast shell regression tests:

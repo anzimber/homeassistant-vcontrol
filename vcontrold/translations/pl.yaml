@@ -1,7 +1,10 @@
 configuration:
+  serial_device:
+    name: "Adapter szeregowy Optolink/UART"
+    description: "Dostęp tylko do wybranego urządzenia. Pozostaw puste dla zdalnego vcontrold lub sieciowego Optolink."
   tty:
-    name: "Port (TTY)"
-    description: "Ścieżka urządzenia (portu TTY), który będzie się komunikował z hardware."
+    name: "TTY / sieciowy Optolink"
+    description: "Adres host:port dla sieciowego Optolink; dla lokalnego USB/UART użyj wyboru urządzenia."
   refresh:
     name: "Domyślny interwał"
     description: "Domyślny interwał odczytu w sekundach dla poleceń bez własnego interwału."

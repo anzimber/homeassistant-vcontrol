@@ -1,7 +1,10 @@
 configuration:
+  serial_device:
+    name: "Serieller Optolink-/UART-Adapter"
+    description: "Nur das gewählte serielle Gerät wird freigegeben. Bei Remote-vcontrold oder Netzwerk-Optolink leer lassen."
   tty:
-    name: "TTY"
-    description: "Name des seriellen Ports / TTY, um mit dem Gerät zu kommunizieren."
+    name: "TTY / Netzwerk-Optolink"
+    description: "Netzwerkadresse host:port für Netzwerk-Optolink; bei lokalem USB/UART den Gerätewähler verwenden."
   refresh:
     name: "Standard-Intervall"
     description: "Standard-Pollintervall in Sekunden für Befehle ohne eigenes Intervall."

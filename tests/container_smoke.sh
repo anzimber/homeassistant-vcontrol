@@ -20,6 +20,7 @@ SH
 chmod +x "${tmp_dir}/daemon"
 
 docker run -d --name "${name}" --network none --health-interval=1s \
+    --cap-drop NET_RAW --cap-drop MKNOD --cap-drop AUDIT_WRITE --cap-drop SETFCAP \
     -e CACHE_DIR=/test-cache -e TAIL_BIN=/test-cache/daemon \
     -v "${tmp_dir}:/test-cache" "${image}" >/dev/null
 for attempt in {1..30}; do

@@ -1,7 +1,10 @@
 configuration:
+  serial_device:
+    name: "Serial Optolink/UART adapter"
+    description: "Only the selected serial device is mapped. Leave unset for remote vcontrold or network Optolink."
   tty:
-    name: "TTY"
-    description: "The name of the tty used to communicate with the hardware."
+    name: "TTY / network Optolink"
+    description: "Network host:port for network Optolink; use the device selector for local USB/UART."
   refresh:
     name: "Default interval"
     description: "Default polling interval in seconds for commands without an individual interval."
