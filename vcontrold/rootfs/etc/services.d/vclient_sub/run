@@ -12,7 +12,15 @@ source "${services_dir}/get_vcontrold_settings.sh"
 source "${services_dir}/command_utils.sh"
 
 declare -r runtime_dir="${RUNTIME_DIR:-/run/vcontrold}"
-declare -a readback_commands=()
+declare -a readback_commands=() allowed_setters=()
+load_vcontrold_commands_array "$(bashio::config 'allowed_setters')" allowed_setters
+last_setter=0
+setter_min_interval=1
+if bashio::config.has_value 'setter_min_interval'; then setter_min_interval=$(bashio::config 'setter_min_interval'); fi
+[[ "${setter_min_interval}" =~ ^[0-9]{1,2}$ ]] && (( 10#${setter_min_interval} <= 60 )) || bashio::exit.nok "Invalid setter_min_interval."
+trap 'rm -f -- "${MQTT_SETTINGS_FILE:-}"' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 load_vcontrold_commands_array "$(bashio::config 'commands')" readback_commands
 umask 077
 mkdir -p "${runtime_dir}"
@@ -56,7 +64,7 @@ read_back_setter() (
     # shellcheck disable=SC2016 # vclient expands the placeholders.
     printf '$C1\037$E1\037%s\036\n' "${placeholder}" > "${workdir}/template.tmpl"
 
-    if ! timeout --kill-after=5 "${COMMAND_TIMEOUT}" vclient \
+    if ! timeout --kill-after=5 "${SETTER_TIMEOUT}" vclient \
         -h "${VCONTROL_HOST}" -p "${VCONTROL_PORT}" \
         -f "${workdir}/commands.txt" -t "${workdir}/template.tmpl" -o "${workdir}/value.txt"; then
         bashio::log.warning "Readback failed for ${setter}; normal polling will retry."
@@ -81,8 +89,8 @@ read_back_setter() (
     fi
 
     # Publish the actual device value even if it differs from the requested value.
-    if ! timeout --kill-after=5 10 mosquitto_pub -h "${MQTT_HOST}" -p "${MQTT_PORT}" \
-        "${MQTT_AUTH_ARGS[@]}" -q 1 -r -t "${MQTT_TOPIC}/${getter}" -m "${observed}"; then
+    if ! jq -cn --arg c "${getter}" --arg v "${observed}" '[[ $c, $v ]]' | \
+        timeout --kill-after=5 25 python3 "${MQTT_HELPER}" publish "${MQTT_SETTINGS_FILE}" >/dev/null; then
         bashio::log.warning "Readback MQTT publication failed for ${setter}; normal polling will retry."
         return 1
     fi
@@ -102,11 +110,11 @@ read_back_setter() (
 # This prevents a poll read before the SET from publishing stale data afterwards.
 execute_setter() {
     local setter=$1 requested=$2 request_text=$3 response_text
-    if ! flock -x 9; then
+    if ! flock -x -w "${LOCK_TIMEOUT}" 9; then
         bashio::log.error "Could not acquire vcontrold I/O lock for ${setter}."
         return 1
     fi
-    if response_text=$(timeout --kill-after=5 "${COMMAND_TIMEOUT}" vclient \
+    if response_text=$(timeout --kill-after=5 "${SETTER_TIMEOUT}" vclient \
         -h "${VCONTROL_HOST}" -p "${VCONTROL_PORT}" -J -c "${request_text}") \
         && jq -e 'type == "array" and length == 1 and (.[0] | type == "object" and has("error") and (.error == "" or .error == null))' <<< "${response_text}" >/dev/null; then
         bashio::log.info "Command [${setter}] executed successfully."
@@ -114,7 +122,7 @@ execute_setter() {
             bashio::log.warning "Command [${setter}] accepted, but immediate verification was incomplete."
         fi
     else
-        bashio::log.error "Failed to execute command [${setter}] with value: ${requested}"
+        bashio::log.error "Failed to execute command [${setter}]"
         return 1
     fi
 } 9>"${runtime_dir}/io.lock"
@@ -125,7 +133,7 @@ while true; do
     # Bashio enables errexit and pipefail. A failed connection must reach the retry.
     # Never replay retained setter messages after reconnecting.
     # JSON framing keeps embedded newlines inside a single message.
-    if mosquitto_sub -R -F '%j' -h "$MQTT_HOST" -p "$MQTT_PORT" "${MQTT_AUTH_ARGS[@]}" -t "${MQTT_TOPIC}/#" | while IFS= read -r payload; do
+    if python3 "${MQTT_HELPER}" subscribe "${MQTT_SETTINGS_FILE}" "${runtime_dir}/subscriber_alive" | while IFS= read -r payload; do
         topic=$(jq -er '.topic | select(type == "string")' <<< "${payload}") || continue
 
         command=${topic#"$MQTT_TOPIC"/}
@@ -133,6 +141,19 @@ while true; do
             continue
         fi
 
+        permitted=false
+        for allowed in "${allowed_setters[@]}"; do
+            if [[ "${command}" == "${allowed}" ]]; then permitted=true; break; fi
+        done
+        if [[ "${permitted}" != true ]]; then
+            bashio::log.warning "Ignoring unauthorized setter ${command}."
+            continue
+        fi
+        now=$(date +%s)
+        if (( now - last_setter < 10#${setter_min_interval} )); then
+            bashio::log.warning "Ignoring rate-limited setter ${command}."
+            continue
+        fi
         # vclient interprets commas as command separators. Permit one setter only.
         if ! jq -e '.payload | type == "string"' <<< "${payload}" >/dev/null \
             || jq -e '.payload | explode | any(. < 32 or . == 44)' <<< "${payload}" >/dev/null; then
@@ -141,7 +162,7 @@ while true; do
         fi
         value=$(jq -r '.payload' <<< "${payload}") || continue
 
-        bashio::log.info "Received command: [${command}] with value: ${value}"
+        bashio::log.info "Received authorized setter: [${command}]"
 
         if [[ -n "${value}" ]]; then
             request="${command} ${value}"
@@ -155,6 +176,7 @@ while true; do
             continue
         fi
 
+        last_setter=${now}
         execute_setter "${command}" "${value}" "${request}" || true
     done; then
         bashio::log.info "MQTT subscription closed."

@@ -77,7 +77,7 @@ class RuntimeTests(unittest.TestCase):
             "refresh": 1, "command_timeout": 1,
             "vcontrol_host": "127.0.0.1", "vcontrol_port": 3002,
             "mqtt_host": "127.0.0.1", "mqtt_port": 1883,
-            "mqtt_topic": "openv", "commands": ["getTempA:FLOAT", "getError0:STRING"],
+            "mqtt_topic": "openv", "allowed_setters": ["setTempWWsoll", "setUnknown"], "commands": ["getTempA:FLOAT", "getError0:STRING"],
         }
         self.cache = Path(self.tmp.name, "cache")
         self.cache.mkdir()
@@ -202,6 +202,22 @@ class RuntimeTests(unittest.TestCase):
         subprocess.run(["mosquitto_pub", "-r", "-t", "openv/setTempWWsoll", "-m", "60"], check=True)
         self.start(["bashio", "/etc/services.d/vclient_sub/run"], "sub")
         time.sleep(2)
+        self.assertNotIn("setTempWWsoll 60", self.boiler.commands)
+
+    def test_unauthorized_setter_is_rejected(self):
+        self.start_broker()
+        _, log = self.start(["bashio", "/etc/services.d/vclient_sub/run"], "sub")
+        time.sleep(1)
+        subprocess.run(["mosquitto_pub", "-t", "openv/setArbitrary", "-m", "1"], check=True)
+        wait_for(lambda: "Ignoring unauthorized setter" in log.read_text())
+        self.assertNotIn("setArbitrary 1", self.boiler.commands)
+
+    def test_live_retained_setter_is_rejected(self):
+        self.start_broker()
+        self.start(["bashio", "/etc/services.d/vclient_sub/run"], "sub")
+        wait_for(lambda: Path("/run/vcontrold/subscriber_alive").exists())
+        subprocess.run(["mosquitto_pub", "-r", "-t", "openv/setTempWWsoll", "-m", "60"], check=True)
+        time.sleep(1)
         self.assertNotIn("setTempWWsoll 60", self.boiler.commands)
 
     def test_multiline_setter_cannot_inject_another_command(self):
