@@ -34,53 +34,7 @@ fi
 read_back_setter() (
     local setter=$1 requested=$2 getter="get${1#set}"
     local entry getter_type="" workdir record rest observed placeholder
-    local separator=
-while true; do
-    # Bashio enables errexit and pipefail. A failed connection must reach the retry.
-    # Never replay retained setter messages after reconnecting.
-    # JSON framing keeps embedded newlines inside a single message.
-    if mosquitto_sub -R -F '%j' -h "$MQTT_HOST" -p "$MQTT_PORT" "${MQTT_AUTH_ARGS[@]}" -t "${MQTT_TOPIC}/#" | while IFS= read -r payload; do
-        topic=$(jq -er '.topic | select(type == "string")' <<< "${payload}") || continue
-
-        command=${topic#"$MQTT_TOPIC"/}
-        if [[ "${command}" == "${topic}" || ! "${command}" =~ ^set[a-zA-Z0-9_]+$ ]]; then
-            continue
-        fi
-
-        # vclient interprets commas as command separators. Permit one setter only.
-        if ! jq -e '.payload | type == "string"' <<< "${payload}" >/dev/null \
-            || jq -e '.payload | explode | any(. < 32 or . == 44)' <<< "${payload}" >/dev/null; then
-            bashio::log.warning "Ignoring malformed setter payload for ${command}."
-            continue
-        fi
-        value=$(jq -r '.payload' <<< "${payload}") || continue
-
-        bashio::log.info "Received command: [${command}] with value: ${value}"
-
-        if [[ -n "${value}" ]]; then
-            request="${command} ${value}"
-        else
-            request="${command}"
-        fi
-
-        # vclient 0.98.12 uses a 512-byte command buffer, including the terminator.
-        if (( $(LC_ALL=C printf '%s' "${request}" | wc -c) > 511 )); then
-            bashio::log.warning "Ignoring oversized setter request for ${command}."
-            continue
-        fi
-
-        execute_setter "${command}" "${value}" "${request}" || true
-    done; then
-        bashio::log.info "MQTT subscription closed."
-    else
-        bashio::log.warning "MQTT subscription failed."
-    fi
-
-    bashio::log.warning "MQTT subscription ended. Reconnecting in ${REFRESH_RATE} seconds."
-    sleep "$REFRESH_RATE"
-    source "${services_dir}/get_mqtt_settings.sh"
-done
-\037'
+    local separator=$'\037'
     for entry in "${readback_commands[@]}"; do
         case "${entry}" in
             "${getter}:FLOAT"|"${getter}:FLOAT:"*) getter_type=FLOAT; break ;;
@@ -94,7 +48,9 @@ done
 
     workdir=$(mktemp -d "${runtime_dir}/readback.XXXXXX") || return 1
     trap 'rm -rf -- "${workdir}"' EXIT
+    # shellcheck disable=SC2016 # Literal vclient template placeholder.
     placeholder='$1'
+    # shellcheck disable=SC2016 # Literal vclient template placeholder.
     [[ "${getter_type}" == STRING ]] && placeholder='$R1'
     printf '%s\n' "${getter}" > "${workdir}/commands.txt"
     # shellcheck disable=SC2016 # vclient expands the placeholders.
@@ -106,113 +62,11 @@ done
         bashio::log.warning "Readback failed for ${setter}; normal polling will retry."
         return 1
     fi
-    if ! IFS= read -r -d 
-while true; do
-    # Bashio enables errexit and pipefail. A failed connection must reach the retry.
-    # Never replay retained setter messages after reconnecting.
-    # JSON framing keeps embedded newlines inside a single message.
-    if mosquitto_sub -R -F '%j' -h "$MQTT_HOST" -p "$MQTT_PORT" "${MQTT_AUTH_ARGS[@]}" -t "${MQTT_TOPIC}/#" | while IFS= read -r payload; do
-        topic=$(jq -er '.topic | select(type == "string")' <<< "${payload}") || continue
-
-        command=${topic#"$MQTT_TOPIC"/}
-        if [[ "${command}" == "${topic}" || ! "${command}" =~ ^set[a-zA-Z0-9_]+$ ]]; then
-            continue
-        fi
-
-        # vclient interprets commas as command separators. Permit one setter only.
-        if ! jq -e '.payload | type == "string"' <<< "${payload}" >/dev/null \
-            || jq -e '.payload | explode | any(. < 32 or . == 44)' <<< "${payload}" >/dev/null; then
-            bashio::log.warning "Ignoring malformed setter payload for ${command}."
-            continue
-        fi
-        value=$(jq -r '.payload' <<< "${payload}") || continue
-
-        bashio::log.info "Received command: [${command}] with value: ${value}"
-
-        if [[ -n "${value}" ]]; then
-            request="${command} ${value}"
-        else
-            request="${command}"
-        fi
-
-        # vclient 0.98.12 uses a 512-byte command buffer, including the terminator.
-        if (( $(LC_ALL=C printf '%s' "${request}" | wc -c) > 511 )); then
-            bashio::log.warning "Ignoring oversized setter request for ${command}."
-            continue
-        fi
-
-        if response=$(timeout --kill-after=5 "${COMMAND_TIMEOUT}" vclient -h "$VCONTROL_HOST" -p "$VCONTROL_PORT" -J -c "${request}") \
-            && jq -e 'type == "array" and length == 1 and .[0].error == ""' <<< "${response}" >/dev/null; then
-            bashio::log.info "Command [${command}] executed successfully."
-        else
-            bashio::log.error "Failed to execute command [${command}] with value: ${value}"
-        fi
-    done; then
-        bashio::log.info "MQTT subscription closed."
-    else
-        bashio::log.warning "MQTT subscription failed."
-    fi
-
-    bashio::log.warning "MQTT subscription ended. Reconnecting in ${REFRESH_RATE} seconds."
-    sleep "$REFRESH_RATE"
-    source "${services_dir}/get_mqtt_settings.sh"
-done
-\036' record < "${workdir}/value.txt"; then
+    if ! IFS= read -r -d $'\036' record < "${workdir}/value.txt"; then
         bashio::log.warning "Incomplete readback for ${setter}."
         return 1
     fi
-    record=${record#
-while true; do
-    # Bashio enables errexit and pipefail. A failed connection must reach the retry.
-    # Never replay retained setter messages after reconnecting.
-    # JSON framing keeps embedded newlines inside a single message.
-    if mosquitto_sub -R -F '%j' -h "$MQTT_HOST" -p "$MQTT_PORT" "${MQTT_AUTH_ARGS[@]}" -t "${MQTT_TOPIC}/#" | while IFS= read -r payload; do
-        topic=$(jq -er '.topic | select(type == "string")' <<< "${payload}") || continue
-
-        command=${topic#"$MQTT_TOPIC"/}
-        if [[ "${command}" == "${topic}" || ! "${command}" =~ ^set[a-zA-Z0-9_]+$ ]]; then
-            continue
-        fi
-
-        # vclient interprets commas as command separators. Permit one setter only.
-        if ! jq -e '.payload | type == "string"' <<< "${payload}" >/dev/null \
-            || jq -e '.payload | explode | any(. < 32 or . == 44)' <<< "${payload}" >/dev/null; then
-            bashio::log.warning "Ignoring malformed setter payload for ${command}."
-            continue
-        fi
-        value=$(jq -r '.payload' <<< "${payload}") || continue
-
-        bashio::log.info "Received command: [${command}] with value: ${value}"
-
-        if [[ -n "${value}" ]]; then
-            request="${command} ${value}"
-        else
-            request="${command}"
-        fi
-
-        # vclient 0.98.12 uses a 512-byte command buffer, including the terminator.
-        if (( $(LC_ALL=C printf '%s' "${request}" | wc -c) > 511 )); then
-            bashio::log.warning "Ignoring oversized setter request for ${command}."
-            continue
-        fi
-
-        if response=$(timeout --kill-after=5 "${COMMAND_TIMEOUT}" vclient -h "$VCONTROL_HOST" -p "$VCONTROL_PORT" -J -c "${request}") \
-            && jq -e 'type == "array" and length == 1 and .[0].error == ""' <<< "${response}" >/dev/null; then
-            bashio::log.info "Command [${command}] executed successfully."
-        else
-            bashio::log.error "Failed to execute command [${command}] with value: ${value}"
-        fi
-    done; then
-        bashio::log.info "MQTT subscription closed."
-    else
-        bashio::log.warning "MQTT subscription failed."
-    fi
-
-    bashio::log.warning "MQTT subscription ended. Reconnecting in ${REFRESH_RATE} seconds."
-    sleep "$REFRESH_RATE"
-    source "${services_dir}/get_mqtt_settings.sh"
-done
-\n'}
+    record=${record#$'\n'}
     rest=${record#*"${separator}"}
     observed=${rest#*"${separator}"}
     if [[ "${record%%"${separator}"*}" != "${getter}" || "${rest%%"${separator}"*}" != OK \
@@ -299,12 +153,7 @@ while true; do
             continue
         fi
 
-        if response=$(timeout --kill-after=5 "${COMMAND_TIMEOUT}" vclient -h "$VCONTROL_HOST" -p "$VCONTROL_PORT" -J -c "${request}") \
-            && jq -e 'type == "array" and length == 1 and .[0].error == ""' <<< "${response}" >/dev/null; then
-            bashio::log.info "Command [${command}] executed successfully."
-        else
-            bashio::log.error "Failed to execute command [${command}] with value: ${value}"
-        fi
+        execute_setter "${command}" "${value}" "${request}" || true
     done; then
         bashio::log.info "MQTT subscription closed."
     else
