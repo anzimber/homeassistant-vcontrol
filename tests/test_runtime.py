@@ -204,6 +204,42 @@ class RuntimeTests(unittest.TestCase):
         time.sleep(2)
         self.assertNotIn("setTempWWsoll 60", self.boiler.commands)
 
+    def test_tls_verifies_hostname_and_ca(self):
+        ca = Path("/config/runtime-test-ca.pem")
+        key = Path("/tests/runtime-test-key.pem")
+        conf = Path(self.tmp.name, "tls-broker.conf")
+        conf.write_text("user root\nlistener 8883 127.0.0.1\nallow_anonymous true\n"
+                        f"certfile {ca}\nkeyfile {key}\n")
+        self.broker, log = self.start(["mosquitto", "-c", str(conf)], "tls-broker")
+        def ready():
+            try:
+                with socket.create_connection(("127.0.0.1", 8883), timeout=0.1):
+                    return True
+            except OSError:
+                return False
+        wait_for(ready)
+        self.options.update(mqtt_host="localhost", mqtt_port=8883,
+                            mqtt_tls=True, mqtt_ca_file=ca.name)
+        self.write_options()
+        _, publisher_log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "tls-pub")
+        wait_for(lambda: "Published" in publisher_log.read_text(), seconds=15)
+        read = subprocess.run(["mosquitto_sub", "-h", "localhost", "-p", "8883",
+                               "--cafile", str(ca), "-t", "openv/getTempA", "-C", "1", "-W", "5"],
+                              text=True, capture_output=True, timeout=8)
+        self.assertEqual(read.returncode, 0, read.stderr)
+        self.assertEqual(read.stdout.strip(), "21.500000")
+        # A certificate with DNS:localhost must not authenticate 127.0.0.1.
+        helper = "/usr/local/lib/vcontrol/services/mqtt_transport.py"
+        wrong = Path(self.tmp.name, "wrong.json")
+        wrong.write_text(json.dumps(dict(host="127.0.0.1", port=8883, topic="openv",
+                                         user="", password="", tls=True, ca=str(ca))))
+        wrong.chmod(0o600)
+        result = subprocess.run(["python3", helper, "publish", str(wrong)],
+                                input='[["getTempA", "99"]]\n', text=True,
+                                capture_output=True, timeout=15)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("OK", result.stdout)
+
     def test_persistent_mqtt_connection_across_polls(self):
         self.start_broker()
         self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")

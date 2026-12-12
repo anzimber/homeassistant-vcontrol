@@ -35,6 +35,23 @@ options:
     - setBetriebPartyM1
     - setBetriebPartyM2
     - setPumpeStatusZirku
+    - setVitoBetriebsartHK1
+    - setVitoBetriebsartHK2
+    - setVitoKennlinieNeigungHK1
+    - setVitoKennlinieNeigungHK2
+    - setVitoKennlinieNiveauHK1
+    - setVitoKennlinieNiveauHK2
+    - setTempReduRaumHC1
+    - setTempReduRaumHC2
+    - setPartybetriebHK1
+    - setPartybetriebHK2
+    - setSparbetriebHK1
+    - setSparbetriebHK2
+    - setTempRaumNormalSollHK1
+    - setTempRaumNormalSollHK2
+    - setTempPartySollHK1
+    - setTempPartySollHK2
+    - setTempWWSoll
   setter_min_interval: 1
   mqtt_tls: false
   commands:

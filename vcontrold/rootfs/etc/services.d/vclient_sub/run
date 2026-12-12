@@ -109,9 +109,14 @@ read_back_setter() (
 # Hold the same lock as the publisher from the write through publication.
 # This prevents a poll read before the SET from publishing stale data afterwards.
 execute_setter() {
-    local setter=$1 requested=$2 request_text=$3 response_text
+    local setter=$1 requested=$2 request_text=$3 received_at=$4 response_text
     if ! flock -x -w "${LOCK_TIMEOUT}" 9; then
         bashio::log.error "Could not acquire vcontrold I/O lock for ${setter}."
+        return 1
+    fi
+    # Recheck freshness after waiting for the serialized I/O lock.
+    if (( $(date +%s) - received_at > 30 )); then
+        bashio::log.warning "Ignoring expired setter ${setter} after lock acquisition."
         return 1
     fi
     if response_text=$(timeout --kill-after=5 "${SETTER_TIMEOUT}" vclient \
@@ -182,7 +187,7 @@ while true; do
         fi
 
         last_setter=${now}
-        execute_setter "${command}" "${value}" "${request}" || true
+        execute_setter "${command}" "${value}" "${request}" "${received}" || true
     done; then
         bashio::log.info "MQTT subscription closed."
     else
