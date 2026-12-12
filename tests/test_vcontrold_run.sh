@@ -45,6 +45,9 @@ chmod +x "${tmp_dir}/bin/mock-vcontrold"
     export TEST_CAPTURE_DIR="${tmp_dir}/capture"
 
     export BASHIO_CONFIG_tty="${TEST_TTY:-/dev/null}"
+    if [[ -n "${TEST_SERIAL_DEVICE:-}" ]]; then
+        export BASHIO_CONFIG_serial_device="${TEST_SERIAL_DEVICE}"
+    fi
     export BASHIO_CONFIG_device_id="2098"
     export BASHIO_CONFIG_refresh="60"
     export BASHIO_CONFIG_commands=$'getTempA:FLOAT:30\ngetError0:STRING:3600\ngetTempWWsoll:FLOAT'
@@ -74,6 +77,6 @@ assert_eq "11205" "$(cat "${tmp_dir}/run/health_max_age")" "health budget for ho
 assert_file_contains "${tmp_dir}/run/vcontrold.xml" 'device="2098"'
 assert_file_contains "${tmp_dir}/run/vcontrold.xml" "href=\"${tmp_dir}/etc/vcontrold/vito.xml\""
 assert_file_contains "${tmp_dir}/capture/vcontrold-args.txt" "${tmp_dir}/run/vcontrold.xml"
-assert_file_contains "${tmp_dir}/capture/vcontrold-args.txt" "${TEST_TTY:-/dev/null}"
+assert_file_contains "${tmp_dir}/capture/vcontrold-args.txt" "${TEST_SERIAL_DEVICE:-${TEST_TTY:-/dev/null}}"
 
 printf 'PASS: %s\n' "$(basename "$0")"

@@ -9,14 +9,17 @@ Example: Command `getTempA` is executed and its return value is pushed into topi
 
 If you want to set values / write to Vitodens, simply write to a topic that has the name of the setter command as specified in **/etc/vcontrold/vito.xml**.
 
-Example: Writing a value to the topic `openv/setTempWWsoll` will set the target temperature for hot water to a new value. You will be able to see it in `openv/getTempWWsoll` in the next readout cycle.
+Example: Writing a value to the topic `openv/setTempWWsoll` will set the target temperature for hot water to a new value. When a matching getter is configured, the bridge reads and publishes the actual value immediately after a successful write; regular polling remains the fallback.
 
 ## Configuration
 
 ### Add-On Configuration
 In the configuration section, you have 2 choices to connect to your **Vitodens** device using an **Optolink** interface:
-1. For a locally connected **Optolink** cable, set the USB/TTY device. The add-on will pass through that USB port and run **vcontrold** locally inside Docker.
-2. For a remotely running **vcontrold** (e.g. RPi connected to your **Vitodens** device), select its hostname and port (_Vcontrold host/port_). These settings are by default set to localhost:3002.
+1. For a locally connected **Optolink** USB serial cable or UART, select the adapter in `serial_device`. Supervisor maps only that device. Prefer `/dev/serial/by-id/...` where available.
+2. For a remotely running **vcontrold**, set `vcontrol_host` and `vcontrol_port` and leave `serial_device` unset. No host USB/UART access is needed.
+3. For a network Optolink adapter with a local daemon, leave `serial_device` unset, keep `vcontrol_host` local and set `tty` to the adapter's `host:port`.
+
+**Migration from 1.15.x:** local serial users must select their adapter in the new `serial_device` option before starting the updated app. The old `tty` string is kept for network adapters and already available character devices; it does not grant access to host devices. Remote users need no changes. Broad USB and UART mappings are disabled; raw USB (non-TTY) devices are not supported by this selector. AppArmor is enabled. Keep Protection mode on.
 
 Select a _refresh rate_ that provides the default polling interval and the _device id_ (typically also seen in the device identifier string) which is used to select the correct mapping for the commands that are executed.
  
@@ -125,7 +128,7 @@ addon_configs/<repository_id>_vcontrold/vito.xml
 addon_configs/<repository_id>_vcontrold/vcontrold.xml
 ```
 
-For backward compatibility, existing files in `config/vcontrold/` are still detected in read-only mode.
+For backward compatibility, existing files in `config/vcontrold/` are still detected in read-only mode. Both configuration mounts are explicitly read-only; migrate legacy XML to the app-specific folder so a future version can remove the Home Assistant configuration mount.
 
 The repository ID is part of the directory name shown by Home Assistant; it is not
 literally `vcontrold`. For a local installation the prefix is `local`. Inside the

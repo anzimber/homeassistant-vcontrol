@@ -1,6 +1,8 @@
-# https://developers.home-assistant.io/docs/add-ons/configuration#add-on-config
+# https://contributors.home-assistant.io/apps/reference/configuration/
 name: Vcontrol add-on
-version: "1.15.2"
+version: "1.16.0"
+breaking_versions:
+  - "1.16.0"
 slug: vcontrold
 description: MQTT bridge for Viessmann vcontrold
 url: "https://github.com/anzimber/homeassistant-vcontrol"
@@ -9,7 +11,7 @@ arch:
   - amd64
 init: false
 startup: services
-uart: true
+uart: false
 options:
   tty: "/dev/ttyUSB0"
   refresh: 30
@@ -56,6 +58,7 @@ options:
     - getNiveauM2:FLOAT
 schema:
   tty: "str"
+  serial_device: "device(subsystem=tty)?"
   refresh: "int(1,86400)"
   command_timeout: "int(1,3600)?"
   device_id: "str"
@@ -70,8 +73,8 @@ schema:
   commands:
     - "str"
 # Without an image, Supervisor builds the add-on from this repository's Dockerfile.
-usb: true
-apparmor: false
+usb: false
+apparmor: true
 ports:
   3002/tcp: null
 ports_description:
@@ -79,6 +82,8 @@ ports_description:
 services:
   - mqtt:want
 map:
-  - type: addon_config
+  - type: app_config
+    read_only: true
   - type: homeassistant_config
+    read_only: true
     path: /homeassistant

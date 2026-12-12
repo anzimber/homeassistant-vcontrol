@@ -196,6 +196,17 @@ touch "${runtime_dir}/ready"
 if is_local_vcontrold; then
     bashio::log.info "Starting local vcontrold..."
 
+    # Supervisor maps only the device selected by the user. Remote mode
+    # never needs a device; network Optolink continues to use the tty string.
+    if bashio::config.has_value 'serial_device'; then
+        config_tty=$(bashio::config 'serial_device')
+        if [[ "${config_tty}" != /dev/* ]]; then
+            bashio::exit.nok "serial_device must be a device under /dev."
+        fi
+    elif [[ "${config_tty}" == /* && ! -c "${config_tty}" ]]; then
+        bashio::exit.nok "Select your local Optolink/UART adapter in serial_device. Broad USB/UART access is no longer enabled."
+    fi
+
     if [[ -z "${config_tty}" ]]; then
         bashio::exit.nok "A tty device is required when running local vcontrold."
     fi

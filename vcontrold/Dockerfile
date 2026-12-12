@@ -1,5 +1,5 @@
 # https://developers.home-assistant.io/docs/add-ons/configuration#add-on-dockerfile
-ARG BUILD_FROM=ghcr.io/home-assistant/base-debian:trixie-2026.08.0
+ARG BUILD_FROM=ghcr.io/home-assistant/base-debian:trixie-2026.11.1
 FROM ${BUILD_FROM}
 
 ARG BUILD_VERSION=dev
@@ -20,7 +20,8 @@ ENV VCONTROLD_VERSION="v0.98.12"
 
 RUN \
     apt-get update && \
-    apt-get install -y --no-install-recommends \
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --with-new-pkgs && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         build-essential \
         cmake \
         git \
