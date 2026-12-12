@@ -9,11 +9,17 @@ source "${services_dir}/get_mqtt_settings.sh"
 
 # Fetch Vcontrold settings
 source "${services_dir}/get_vcontrold_settings.sh"
+source "${services_dir}/command_utils.sh"
+
+declare -r runtime_dir="${RUNTIME_DIR:-/run/vcontrold}"
+declare -a readback_commands=()
+load_vcontrold_commands_array "$(bashio::config 'commands')" readback_commands
+umask 077
+mkdir -p "${runtime_dir}"
 
 declare command
 declare payload
 declare request
-declare response
 declare topic
 declare value
 
@@ -22,6 +28,94 @@ if [[ -z "$MQTT_HOST" || -z "$MQTT_PORT" || -z "$MQTT_TOPIC" || -z "$REFRESH_RAT
     bashio::log.error "Missing required MQTT or Vcontrold environment variables."
     exit 1
 fi
+
+# Reuse the polling template format so retained MQTT values remain identical.
+# Only read a matching configured getter; never construct an unconfigured command.
+read_back_setter() (
+    local setter=$1 requested=$2 getter="get${1#set}"
+    local entry getter_type="" workdir record rest observed placeholder
+    local separator=$'\037'
+    for entry in "${readback_commands[@]}"; do
+        case "${entry}" in
+            "${getter}:FLOAT"|"${getter}:FLOAT:"*) getter_type=FLOAT; break ;;
+            "${getter}:STRING"|"${getter}:STRING:"*) getter_type=STRING; break ;;
+        esac
+    done
+    if [[ -z "${getter_type}" ]]; then
+        bashio::log.info "No configured getter for ${setter}; skipping immediate readback."
+        return 0
+    fi
+
+    workdir=$(mktemp -d "${runtime_dir}/readback.XXXXXX") || return 1
+    trap 'rm -rf -- "${workdir}"' EXIT
+    # shellcheck disable=SC2016 # Literal vclient template placeholder.
+    placeholder='$1'
+    # shellcheck disable=SC2016 # Literal vclient template placeholder.
+    [[ "${getter_type}" == STRING ]] && placeholder='$R1'
+    printf '%s\n' "${getter}" > "${workdir}/commands.txt"
+    # shellcheck disable=SC2016 # vclient expands the placeholders.
+    printf '$C1\037$E1\037%s\036\n' "${placeholder}" > "${workdir}/template.tmpl"
+
+    if ! timeout --kill-after=5 "${COMMAND_TIMEOUT}" vclient \
+        -h "${VCONTROL_HOST}" -p "${VCONTROL_PORT}" \
+        -f "${workdir}/commands.txt" -t "${workdir}/template.tmpl" -o "${workdir}/value.txt"; then
+        bashio::log.warning "Readback failed for ${setter}; normal polling will retry."
+        return 1
+    fi
+    if ! IFS= read -r -d $'\036' record < "${workdir}/value.txt"; then
+        bashio::log.warning "Incomplete readback for ${setter}."
+        return 1
+    fi
+    record=${record#$'\n'}
+    rest=${record#*"${separator}"}
+    observed=${rest#*"${separator}"}
+    if [[ "${record%%"${separator}"*}" != "${getter}" || "${rest%%"${separator}"*}" != OK \
+        || "${observed}" == *"${separator}"* || -z "${observed}" ]]; then
+        bashio::log.warning "Invalid readback for ${setter}; no MQTT state published."
+        return 1
+    fi
+    if [[ "${getter_type}" == FLOAT ]] && ! jq -en --arg observed "${observed}" \
+        'try ($observed | tonumber | isfinite) catch false' >/dev/null; then
+        bashio::log.warning "Non-numeric readback for ${setter}; no MQTT state published."
+        return 1
+    fi
+
+    # Publish the actual device value even if it differs from the requested value.
+    if ! timeout --kill-after=5 10 mosquitto_pub -h "${MQTT_HOST}" -p "${MQTT_PORT}" \
+        "${MQTT_AUTH_ARGS[@]}" -q 1 -r -t "${MQTT_TOPIC}/${getter}" -m "${observed}"; then
+        bashio::log.warning "Readback MQTT publication failed for ${setter}; normal polling will retry."
+        return 1
+    fi
+
+    if [[ "${observed}" == "${requested}" ]] || \
+        { [[ "${getter_type}" == FLOAT ]] && jq -en --arg actual "${observed}" --arg wanted "${requested}" \
+            'try (((($actual | tonumber) - ($wanted | tonumber)) | fabs) <= 0.00001) catch false' >/dev/null; }; then
+        bashio::log.info "Readback verified for ${setter}: ${observed}."
+    else
+        bashio::log.warning "Readback mismatch for ${setter}: requested ${requested}, actual ${observed}."
+    fi
+)
+
+# Hold the same lock as the publisher from the write through publication.
+# This prevents a poll read before the SET from publishing stale data afterwards.
+execute_setter() {
+    local setter=$1 requested=$2 request_text=$3 response_text
+    if ! flock -x 9; then
+        bashio::log.error "Could not acquire vcontrold I/O lock for ${setter}."
+        return 1
+    fi
+    if response_text=$(timeout --kill-after=5 "${COMMAND_TIMEOUT}" vclient \
+        -h "${VCONTROL_HOST}" -p "${VCONTROL_PORT}" -J -c "${request_text}") \
+        && jq -e 'type == "array" and length == 1 and .[0].error == ""' <<< "${response_text}" >/dev/null; then
+        bashio::log.info "Command [${setter}] executed successfully."
+        if ! read_back_setter "${setter}" "${requested}"; then
+            bashio::log.warning "Command [${setter}] accepted, but immediate verification was incomplete."
+        fi
+    else
+        bashio::log.error "Failed to execute command [${setter}] with value: ${requested}"
+        return 1
+    fi
+} 9>"${runtime_dir}/io.lock"
 
 bashio::log.info "Starting MQTT subscription to topic: ${MQTT_TOPIC}/#"
 
@@ -59,12 +153,7 @@ while true; do
             continue
         fi
 
-        if response=$(timeout --kill-after=5 "${COMMAND_TIMEOUT}" vclient -h "$VCONTROL_HOST" -p "$VCONTROL_PORT" -J -c "${request}") \
-            && jq -e 'type == "array" and length == 1 and .[0].error == ""' <<< "${response}" >/dev/null; then
-            bashio::log.info "Command [${command}] executed successfully."
-        else
-            bashio::log.error "Failed to execute command [${command}] with value: ${value}"
-        fi
+        execute_setter "${command}" "${value}" "${request}" || true
     done; then
         bashio::log.info "MQTT subscription closed."
     else

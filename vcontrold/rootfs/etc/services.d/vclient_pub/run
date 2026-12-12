@@ -13,7 +13,7 @@ source "${services_dir}/get_vcontrold_settings.sh"
 source "${services_dir}/get_mqtt_settings.sh"
 umask 077
 
-publish_group() {
+publish_group_locked() {
     local group_interval=$1
     local group_path=$2
     local group_commands_file="${group_path}/commands.txt"
@@ -70,6 +70,12 @@ publish_group() {
 
     (( local_poll_success == 1 ))
 }
+
+# Serialize polling and its MQTT publication with SET + immediate readback.
+publish_group() {
+    flock -x 9 || return 1
+    publish_group_locked "$@"
+} 9>"${runtime_dir}/io.lock"
 
 while true; do
     until [[ -f "${runtime_dir}/ready" && -d "${groups_dir}" \

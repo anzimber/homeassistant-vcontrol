@@ -26,6 +26,7 @@ RUN \
         git \
         libxml2 \
         libxml2-dev \
+        util-linux \
         mosquitto-clients && \
     git clone --depth 1 --branch "${VCONTROLD_VERSION}" https://github.com/openv/vcontrold.git /tmp/vcontrold && \
     cmake -S /tmp/vcontrold -B /tmp/vcontrold/build -DMANPAGES=OFF && \
