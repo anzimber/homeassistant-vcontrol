@@ -75,6 +75,7 @@ assert_eq $'getError0\ndiagExample\nprobeExample\nleseExample' "$(cat "${tmp_dir
 assert_file_contains "${tmp_dir}/run/poll_groups/3600/template.tmpl" '$R1'
 assert_eq $'getTempWWsoll' "$(cat "${tmp_dir}/run/poll_groups/60/commands.txt")" "default refresh poll group"
 assert_eq "240" "$(cat "${tmp_dir}/run/health_max_age")" "global budget follows fastest poll group"
+assert_eq "495" "$(cat "${tmp_dir}/run/startup_max_age")" "finite first-poll budget for three groups"
 assert_file_contains "${tmp_dir}/run/vcontrold.xml" 'device="2098"'
 assert_file_contains "${tmp_dir}/run/vcontrold.xml" "href=\"${tmp_dir}/etc/vcontrold/vito.xml\""
 assert_file_contains "${tmp_dir}/capture/vcontrold-args.txt" "${tmp_dir}/run/vcontrold.xml"

@@ -138,15 +138,14 @@ addon_configs/<repository_id>_vcontrold/vito.xml
 addon_configs/<repository_id>_vcontrold/vcontrold.xml
 ```
 
-For backward compatibility, existing files in `config/vcontrold/` are still detected in read-only mode. Both configuration mounts are explicitly read-only; migrate legacy XML to the app-specific folder so a future version can remove the Home Assistant configuration mount.
+Version 1.17.0 removes the broad Home Assistant configuration mount. Before upgrading a local daemon, migrate any files in the former legacy folder to the dedicated read-only app configuration mount.
 
 The repository ID is part of the directory name shown by Home Assistant; it is not
 literally `vcontrold`. For a local installation the prefix is `local`. Inside the
-container this directory is mounted at `/config`. Custom files take precedence over
-the legacy files in `/homeassistant/vcontrold`, then the bundled defaults. Your
+container this directory is mounted at `/config`. Custom files in `/config` take precedence over the bundled defaults. Your
 original XML files are never rewritten.
 
-### Reliability and recovery (1.14.0)
+### Reliability and recovery (1.17.0)
 
 - For USB Optolink adapters, prefer the stable `/dev/serial/by-id/...` path shown in
   **Settings → System → Hardware**. `/dev/ttyUSB0` can identify a different adapter
@@ -161,11 +160,7 @@ original XML files are never rewritten.
   group is retried after the default `refresh` interval; the healthcheck tracks each
   group's last successful poll independently.
 - `refresh` is the default interval for commands that do not specify one (1–86400 seconds).
-  `command_timeout` limits a whole vcontrold read cycle or one setter (1–3600 seconds,
-  default 120). Increase it if a large command list or slow device needs more time.
-  MQTT publications have a separate 10-second timeout, followed by forced termination
-  after another 5 seconds if needed. A failed poll is retried; setter writes are not
-  automatically replayed because their result can be uncertain after a timeout.
+  `poll_timeout`, `setter_timeout` and `lock_timeout` bound the read, write and lock durations separately. A failed poll is retried; setters are never automatically replayed after a timeout.
 - The internal MQTT service is optional when `mqtt_host` specifies an external broker.
   Without `mqtt_host`, the extension waits for Supervisor's MQTT service and refreshes
   its credentials after connection failures. Install/start Mosquitto or configure an
@@ -174,16 +169,12 @@ original XML files are never rewritten.
   known value when it reconnects. This value can be old if the boiler is offline:
   consider `expire_after` on MQTT sensors, adjusted to your polling interval.
   MQTT setter messages must be sent **without retain**; retained setters are ignored
-  on reconnect. Send one setter per message, without commas or control characters.
+  both on reconnect and during live delivery. Send one explicitly allowed setter per message, without commas or control characters.
 - Enable **Start on boot** and **Watchdog** in the extension's information tab.
   Existing user choices are preserved by an update. The Docker healthcheck tracks
   actual MQTT publications, not merely a running process or open TCP port. With the
   watchdog enabled, Supervisor can restart an unhealthy container.
-- The health budget is `max(300, 3 × (largest command interval + command_timeout + 15))` seconds since
-  the last successful MQTT publication, or since initial startup before the first
-  publication. Docker checks every 30 seconds with three consecutive failures and
-  a five-minute initial grace period. At least one published value establishes
-  progress; unsupported individual commands still appear in the logs.
+- Each poll group has a health budget of `max(180, 2 × interval + poll_timeout + 60)` seconds; the fastest group also defines the global budget. First polls have a finite startup budget based on group count. The subscriber heartbeat must be fresh. Docker checks every 30 seconds with three consecutive failures and a five-minute start period.
 
 ### If values stop after a Home Assistant update
 

@@ -192,6 +192,10 @@ health_max_age=$((2 * min_poll_interval + POLL_TIMEOUT + 60))
 (( health_max_age >= 180 )) || health_max_age=180
 printf '%s\n' "${health_max_age}" > "${runtime_dir}/health_max_age.tmp"
 mv "${runtime_dir}/health_max_age.tmp" "${runtime_dir}/health_max_age"
+# All groups must deliver their first batch within a finite startup budget.
+startup_max_age=$(( ${#group_counts[@]} * (POLL_TIMEOUT + 25) + 60 ))
+(( startup_max_age >= 180 )) || startup_max_age=180
+printf '%s\n' "${startup_max_age}" > "${runtime_dir}/startup_max_age"
 [[ -f "${runtime_dir}/started" ]] || touch "${runtime_dir}/started"
 touch "${runtime_dir}/subscriber_required"
 touch "${runtime_dir}/ready"

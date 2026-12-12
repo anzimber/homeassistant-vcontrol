@@ -17,7 +17,9 @@ load_vcontrold_commands_array "$(bashio::config 'allowed_setters')" allowed_sett
 last_setter=0
 setter_min_interval=1
 if bashio::config.has_value 'setter_min_interval'; then setter_min_interval=$(bashio::config 'setter_min_interval'); fi
-[[ "${setter_min_interval}" =~ ^[0-9]{1,2}$ ]] && (( 10#${setter_min_interval} <= 60 )) || bashio::exit.nok "Invalid setter_min_interval."
+if [[ ! "${setter_min_interval}" =~ ^[0-9]{1,2}$ ]] || (( 10#${setter_min_interval} > 60 )); then
+    bashio::exit.nok "Invalid setter_min_interval."
+fi
 trap 'rm -f -- "${MQTT_SETTINGS_FILE:-}"' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
@@ -41,8 +43,7 @@ fi
 # Only read a matching configured getter; never construct an unconfigured command.
 read_back_setter() (
     local setter=$1 requested=$2 getter="get${1#set}"
-    local entry getter_type="" workdir record rest observed placeholder
-    local separator=$'\037'
+    local entry getter_type="" workdir batch observed placeholder
     for entry in "${readback_commands[@]}"; do
         case "${entry}" in
             "${getter}:FLOAT"|"${getter}:FLOAT:"*) getter_type=FLOAT; break ;;
@@ -61,6 +62,7 @@ read_back_setter() (
     # shellcheck disable=SC2016 # Literal vclient template placeholder.
     [[ "${getter_type}" == STRING ]] && placeholder='$R1'
     printf '%s\n' "${getter}" > "${workdir}/commands.txt"
+    printf '%s\t%s\n' "${getter}" "${getter_type}" > "${workdir}/types.txt"
     # shellcheck disable=SC2016 # vclient expands the placeholders.
     printf '$C1\037$E1\037%s\036\n' "${placeholder}" > "${workdir}/template.tmpl"
 
@@ -70,32 +72,19 @@ read_back_setter() (
         bashio::log.warning "Readback failed for ${setter}; normal polling will retry."
         return 1
     fi
-    if ! IFS= read -r -d $'\036' record < "${workdir}/value.txt"; then
-        bashio::log.warning "Incomplete readback for ${setter}."
-        return 1
-    fi
-    record=${record#$'\n'}
-    rest=${record#*"${separator}"}
-    observed=${rest#*"${separator}"}
-    if [[ "${record%%"${separator}"*}" != "${getter}" || "${rest%%"${separator}"*}" != OK \
-        || "${observed}" == *"${separator}"* || -z "${observed}" ]]; then
+    if ! batch=$(python3 "${MQTT_HELPER}" parse "${workdir}" "${workdir}/value.txt"); then
         bashio::log.warning "Invalid readback for ${setter}; no MQTT state published."
         return 1
     fi
-    if [[ "${getter_type}" == FLOAT ]] && ! jq -en --arg observed "${observed}" \
-        'try ($observed | tonumber | isfinite) catch false' >/dev/null; then
-        bashio::log.warning "Non-numeric readback for ${setter}; no MQTT state published."
-        return 1
-    fi
-
-    # Publish the actual device value even if it differs from the requested value.
-    if ! jq -cn --arg c "${getter}" --arg v "${observed}" '[[ $c, $v ]]' | \
+    observed=$(jq -r '.[0][1]' <<< "${batch}")
+    # Reuse the strict parser and send the original validated JSON batch.
+    if ! printf '%s\n' "${batch}" | \
         timeout --kill-after=5 25 python3 "${MQTT_HELPER}" publish "${MQTT_SETTINGS_FILE}" >/dev/null; then
         bashio::log.warning "Readback MQTT publication failed for ${setter}; normal polling will retry."
         return 1
     fi
 
-    if [[ "${observed}" == "${requested}" ]] || \
+    if jq -e --arg wanted "${requested}" '.[0][1] == $wanted' <<< "${batch}" >/dev/null || \
         { [[ "${getter_type}" == FLOAT ]] && jq -en --arg actual "${observed}" --arg wanted "${requested}" \
             'try (((($actual | tonumber) - ($wanted | tonumber)) | fabs) <= 0.00001) catch false' >/dev/null; }; then
         bashio::log.info "Readback verified for ${setter}: ${observed}."

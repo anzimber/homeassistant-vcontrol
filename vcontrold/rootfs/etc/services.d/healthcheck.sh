@@ -21,7 +21,14 @@ if [[ -d "${groups_dir}" ]]; then
         group_max_age=$(cat "${group_max_age_file}")
         [[ "${group_max_age}" =~ ^[1-9][0-9]{0,6}$ ]] || exit 1
         group_heartbeat="${group_dir}/last_success"
-        [[ -f "${group_heartbeat}" ]] || group_heartbeat="${runtime_dir}/started"
+        if [[ ! -f "${group_heartbeat}" ]]; then
+            group_heartbeat="${runtime_dir}/started"
+            if [[ -s "${runtime_dir}/startup_max_age" ]]; then
+                startup_max_age=$(cat "${runtime_dir}/startup_max_age")
+                [[ "${startup_max_age}" =~ ^[1-9][0-9]{0,6}$ ]] || exit 1
+                if (( startup_max_age < group_max_age )); then group_max_age=$startup_max_age; fi
+            fi
+        fi
         [[ -f "${group_heartbeat}" ]] || exit 1
         group_last_success=$(stat -c %Y "${group_heartbeat}")
         group_age=$(( $(date +%s) - group_last_success ))

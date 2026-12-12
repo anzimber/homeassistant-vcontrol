@@ -25,6 +25,15 @@ touch -d '10 minutes ago' "${tmp_dir}/started"
 if bash "${repo_root}/vcontrold/rootfs/etc/services.d/healthcheck.sh"; then
     fail "startup grace must expire without a first publication"
 fi
+# Slow groups cannot remain healthy indefinitely without an initial result.
+echo 7200 > "${tmp_dir}/poll_groups/3600/health_max_age"
+echo 180 > "${tmp_dir}/startup_max_age"
+touch "${tmp_dir}/last_success"
+touch -d '4 minutes ago' "${tmp_dir}/started"
+if bash "${repo_root}/vcontrold/rootfs/etc/services.d/healthcheck.sh"; then
+    fail "slow group's startup budget must expire"
+fi
+touch "${tmp_dir}/poll_groups/3600/last_success"
 # The new subscriber heartbeat must also be fresh.
 touch "${tmp_dir}/started" "${tmp_dir}/last_success" "${tmp_dir}/subscriber_required" "${tmp_dir}/subscriber_alive"
 bash "${repo_root}/vcontrold/rootfs/etc/services.d/healthcheck.sh" || fail "healthy publisher and subscriber"
