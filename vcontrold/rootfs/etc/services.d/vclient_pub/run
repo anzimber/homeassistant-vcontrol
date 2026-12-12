@@ -1,12 +1,11 @@
 #!/usr/bin/with-contenv bashio
 # Poll due command groups serially and publish their values to retained MQTT topics.
 
-declare -r services_dir="${SERVICES_DIR:-/etc/services.d}"
+declare -r services_dir="${SERVICES_DIR:-/usr/local/lib/vcontrol/services}"
 declare -r runtime_dir="${RUNTIME_DIR:-/run/vcontrold}"
 declare -r groups_dir="${runtime_dir}/poll_groups"
 declare -r runtime_output_file="${runtime_dir}/values.txt"
-declare -r separator=$'\037'
-declare interval group_dir commands_file template_file expected record command status value exitcode published failed now
+declare interval group_dir commands_file template_file now
 declare -A next_due=()
 
 source "${services_dir}/get_vcontrold_settings.sh"

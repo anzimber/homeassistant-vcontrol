@@ -59,8 +59,8 @@ chmod +x "${tmp_dir}/bin/mock-vcontrold"
     source "${repo_root}/vcontrold/rootfs/etc/services.d/vcontrold/run" > "${tmp_dir}/run.log" 2>&1
 )
 
-assert_file_contains "${tmp_dir}/run.log" "Using legacy custom vito.xml file from /homeassistant/vcontrold."
-assert_file_contains "${tmp_dir}/run/vcontrold.xml" "href=\"${tmp_dir}/legacy-config/vito.xml\""
+assert_file_contains "${tmp_dir}/run.log" "Using default vito.xml file."
+assert_file_contains "${tmp_dir}/run/vcontrold.xml" "href=\"${tmp_dir}/etc/vcontrold/vito.xml\""
 assert_file_contains "${tmp_dir}/capture/vcontrold-args.txt" "${tmp_dir}/run/vcontrold.xml"
 
 printf 'PASS: %s\n' "$(basename "$0")"

@@ -4,7 +4,7 @@
 # s6-overlay docs: https://github.com/just-containers/s6-overlay
 # ==============================================================================
 
-declare -r services_dir="${SERVICES_DIR:-/etc/services.d}"
+declare -r services_dir="${SERVICES_DIR:-/usr/local/lib/vcontrol/services}"
 source "${services_dir}/get_mqtt_settings.sh"
 
 # Fetch Vcontrold settings
@@ -127,7 +127,7 @@ execute_setter() {
     fi
 } 9>"${runtime_dir}/io.lock"
 
-bashio::log.info "Starting MQTT subscription to topic: ${MQTT_TOPIC}/#"
+bashio::log.info "Starting MQTT subscription to topic: ${MQTT_TOPIC}/+"
 
 while true; do
     # Bashio enables errexit and pipefail. A failed connection must reach the retry.

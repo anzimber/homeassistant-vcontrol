@@ -22,10 +22,9 @@ declare group_template
 declare group_commands
 declare global_placeholder
 declare -a commands_array=()
-declare -A group_counts=()
-declare -r services_dir="${SERVICES_DIR:-/etc/services.d}"
+declare -A group_counts=() seen_commands=()
+declare -r services_dir="${SERVICES_DIR:-/usr/local/lib/vcontrol/services}"
 declare -r addon_config_dir="${ADDON_CONFIG_DIR:-/config}"
-declare -r legacy_config_dir="${LEGACY_CONFIG_DIR:-/homeassistant/vcontrold}"
 declare -r vcontrold_config_dir="${VCONTROLD_CONFIG_DIR:-/etc/vcontrold}"
 declare -r default_vito_config="${vcontrold_config_dir}/vito.xml"
 declare -r default_vcontrold_config="${vcontrold_config_dir}/vcontrold.xml"
@@ -63,9 +62,6 @@ config_file_vito="${default_vito_config}"
 if [ -f "${addon_config_dir}/vito.xml" ]; then
     bashio::log.info "Using custom vito.xml file."
     config_file_vito="${addon_config_dir}/vito.xml"
-elif [ -f "${legacy_config_dir}/vito.xml" ]; then
-    bashio::log.info "Using legacy custom vito.xml file from /homeassistant/vcontrold."
-    config_file_vito="${legacy_config_dir}/vito.xml"
 else
     bashio::log.info "Using default vito.xml file."
 fi
@@ -74,9 +70,6 @@ fi
 if [ -f "${addon_config_dir}/vcontrold.xml" ]; then
     bashio::log.info "Using custom vcontrold.xml file."
     config_file_vcontrold_source="${addon_config_dir}/vcontrold.xml"
-elif [ -f "${legacy_config_dir}/vcontrold.xml" ]; then
-    bashio::log.info "Using legacy custom vcontrold.xml file from /homeassistant/vcontrold."
-    config_file_vcontrold_source="${legacy_config_dir}/vcontrold.xml"
 else
     bashio::log.info "Using default vcontrold.xml file."
     config_file_vcontrold_source="${default_vcontrold_config}"
@@ -85,8 +78,10 @@ fi
 config_file_vcontrold="${runtime_vcontrold_config}"
 
 # Prepare runtime files
-mkdir -p "${runtime_dir}"
 umask 077
+mkdir -p "${runtime_dir}"
+exec {setup_lock}>"${runtime_dir}/io.lock"
+flock -x -w "${LOCK_TIMEOUT}" "${setup_lock}" || bashio::exit.nok "Could not acquire setup lock."
 rm -f "${runtime_dir}/ready"
 rm -rf "${runtime_dir}/poll_groups"
 mkdir -p "${runtime_dir}/poll_groups"
@@ -112,13 +107,19 @@ do
     interval=${command_entry#*:}
     [[ "${command_entry}" == *:* ]] || interval=${REFRESH_RATE}
 
-    if [[ ! "${cmd}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ || ! "${type}" =~ ^(FLOAT|STRING)$ \
+    if [[ ! "${cmd}" =~ ^get[a-zA-Z0-9_]+$ || ! "${type}" =~ ^(FLOAT|STRING)$ \
         || ! "${interval}" =~ ^[1-9][0-9]{0,5}$ ]] || (( interval > 86400 )); then
         bashio::log.warning "Skipping invalid command entry at position ${i}: ${command_entry}"
         i=$((i-1))
         continue
     fi
 
+    if [[ -n "${seen_commands[${cmd}]:-}" ]]; then
+        bashio::log.warning "Skipping duplicate poll command ${cmd}."
+        i=$((i-1))
+        continue
+    fi
+    seen_commands[${cmd}]=1
     bashio::log.info "Configuring command ${i}: ${cmd} with type ${type}"
     printf '%s\n' "${cmd}" >> "${runtime_commands_file}.tmp"
 
@@ -130,8 +131,9 @@ do
     group_commands="${group_dir}/commands.txt"
     group_template="${group_dir}/template.tmpl"
     printf '%s\n' "${cmd}" >> "${group_commands}.tmp"
-    group_health_max_age=$((3 * (interval + COMMAND_TIMEOUT + 15)))
-    (( group_health_max_age >= 300 )) || group_health_max_age=300
+    printf '%s\t%s\n' "${cmd}" "${type}" >> "${group_dir}/types.txt.tmp"
+    group_health_max_age=$((2 * interval + POLL_TIMEOUT + 60))
+    (( group_health_max_age >= 180 )) || group_health_max_age=180
     printf '%s\n' "${group_health_max_age}" > "${group_dir}/health_max_age"
 
     value_placeholder="\$${group_index}"
@@ -177,21 +179,23 @@ sed -i "s|href=\"vito.xml\"|href=\"${config_file_vito}\"|g" "${config_file_vcont
 # Start the vcontrold service or a dummy process for external control
 mv "${runtime_commands_file}.tmp" "${runtime_commands_file}"
 mv "${runtime_template_file}.tmp" "${runtime_template_file}"
-max_poll_interval=${REFRESH_RATE}
+min_poll_interval=86400
 for interval in "${!group_counts[@]}"; do
-    (( interval > max_poll_interval )) && max_poll_interval=${interval}
+    (( interval < min_poll_interval )) && min_poll_interval=${interval}
     group_dir="${runtime_dir}/poll_groups/${interval}"
     mv "${group_dir}/commands.txt.tmp" "${group_dir}/commands.txt"
     mv "${group_dir}/template.tmpl.tmp" "${group_dir}/template.tmpl"
+    mv "${group_dir}/types.txt.tmp" "${group_dir}/types.txt"
 done
-# A successful publication updates the heartbeat even for partially supported devices.
-# Allow three complete retry intervals and at least five minutes without data.
-health_max_age=$((3 * (max_poll_interval + COMMAND_TIMEOUT + 15)))
-(( health_max_age >= 300 )) || health_max_age=300
+# Watch the fastest configured poll independently from slower groups.
+health_max_age=$((2 * min_poll_interval + POLL_TIMEOUT + 60))
+(( health_max_age >= 180 )) || health_max_age=180
 printf '%s\n' "${health_max_age}" > "${runtime_dir}/health_max_age.tmp"
 mv "${runtime_dir}/health_max_age.tmp" "${runtime_dir}/health_max_age"
 [[ -f "${runtime_dir}/started" ]] || touch "${runtime_dir}/started"
+touch "${runtime_dir}/subscriber_required"
 touch "${runtime_dir}/ready"
+exec {setup_lock}>&-
 
 if is_local_vcontrold; then
     bashio::log.info "Starting local vcontrold..."
@@ -212,7 +216,9 @@ if is_local_vcontrold; then
     fi
 
     # vcontrold also accepts a network serial endpoint (host:port).
+    serial_deadline=$(( $(date +%s) + 60 ))
     while [[ "${config_tty}" == /* && ! -c "${config_tty}" ]]; do
+        (( $(date +%s) < serial_deadline )) || bashio::exit.nok "Selected serial device unavailable."
         bashio::log.warning "Waiting for serial device ${config_tty}. Prefer a stable /dev/serial/by-id/ path."
         sleep 5
     done

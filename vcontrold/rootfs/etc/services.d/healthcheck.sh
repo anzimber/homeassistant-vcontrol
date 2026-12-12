@@ -28,3 +28,14 @@ if [[ -d "${groups_dir}" ]]; then
         (( group_age >= 0 && group_age <= group_max_age )) || exit 1
     done
 fi
+
+# A live publisher alone is insufficient if the command subscription has died.
+if [[ -f "${runtime_dir}/subscriber_required" ]]; then
+    if [[ -f "${runtime_dir}/subscriber_alive" ]]; then
+        subscriber_age=$(( $(date +%s) - $(stat -c %Y "${runtime_dir}/subscriber_alive") ))
+        (( subscriber_age >= 0 && subscriber_age <= 90 )) || exit 1
+    else
+        startup_age=$(( $(date +%s) - $(stat -c %Y "${runtime_dir}/started") ))
+        (( startup_age >= 0 && startup_age <= 180 )) || exit 1
+    fi
+fi

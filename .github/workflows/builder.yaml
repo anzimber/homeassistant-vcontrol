@@ -53,4 +53,4 @@ jobs:
           docker run --rm --cap-drop NET_RAW --cap-drop MKNOD --cap-drop AUDIT_WRITE --cap-drop SETFCAP vcontrol-audit:tests
           bash tests/container_smoke.sh
           docker run --rm --entrypoint bash vcontrol-audit:tests -c \
-            'shellcheck -s bash -e SC1091,SC2034 /etc/services.d/*.sh /etc/services.d/*/run /etc/services.d/*/finish'
+            'shellcheck -s bash -e SC1091,SC2034 /usr/local/lib/vcontrol/services/*.sh /usr/local/lib/vcontrol/services/*/run /usr/local/lib/vcontrol/services/*/finish'

@@ -19,7 +19,9 @@ while true; do sleep 1; done
 SH
 chmod +x "${tmp_dir}/daemon"
 
-docker run -d --name "${name}" --network none --health-interval=1s \
+security_args=()
+if [[ -n "${TEST_APPARMOR_PROFILE:-}" ]]; then security_args+=(--security-opt "apparmor=${TEST_APPARMOR_PROFILE}"); fi
+docker run -d --name "${name}" --network none --health-interval=1s "${security_args[@]}" \
     --cap-drop NET_RAW --cap-drop MKNOD --cap-drop AUDIT_WRITE --cap-drop SETFCAP \
     -e CACHE_DIR=/test-cache -e TAIL_BIN=/test-cache/daemon \
     -v "${tmp_dir}:/test-cache" "${image}" >/dev/null

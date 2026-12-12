@@ -118,7 +118,7 @@ class RuntimeTests(unittest.TestCase):
 
     def run_script(self, name, *args, env=None, check=False):
         return subprocess.run(
-            ["bashio", "/etc/services.d/" + name, *args],
+            ["bashio", "/usr/local/lib/vcontrol/services/" + name, *args],
             env=dict(os.environ, **(env or {})), capture_output=True, text=True,
             timeout=10, check=check,
         )
@@ -150,7 +150,7 @@ class RuntimeTests(unittest.TestCase):
         return result.stdout.rstrip("\n")
 
     def test_publisher_reports_broker_failure_and_recovers(self):
-        process, log = self.start(["bashio", "/etc/services.d/vclient_pub/run"], "pub")
+        process, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")
         wait_for(lambda: "failed" in log.read_text().lower())
         self.assertIsNone(process.poll(), log.read_text())
         self.start_broker()
@@ -166,7 +166,7 @@ class RuntimeTests(unittest.TestCase):
         self.write_options()
         self.start_broker()
         self.boiler.stalled = True
-        process, log = self.start(["bashio", "/etc/services.d/vclient_pub/run"], "pub")
+        process, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")
         wait_for(lambda: "timed out" in log.read_text().lower(), seconds=6)
         self.boiler.stalled = False
         self.assertIsNone(process.poll(), log.read_text())
@@ -176,12 +176,12 @@ class RuntimeTests(unittest.TestCase):
         self.start_broker()
         marker = Path(self.tmp.name, "executed")
         self.boiler.value = f'Fault "sensor" $(touch {marker}) `printf injected` \\ path'
-        self.start(["bashio", "/etc/services.d/vclient_pub/run"], "pub")
+        self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")
         self.assertEqual(self.read_message("openv/getError0"), self.boiler.value)
         self.assertFalse(marker.exists(), "Boiler data was executed as shell code")
 
     def test_subscriber_survives_initial_broker_unavailability(self):
-        process, log = self.start(["bashio", "/etc/services.d/vclient_sub/run"], "sub")
+        process, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")
         wait_for(lambda: "refused" in log.read_text().lower())
         time.sleep(0.3)
         self.assertIsNone(process.poll(), log.read_text())
@@ -200,21 +200,21 @@ class RuntimeTests(unittest.TestCase):
     def test_retained_setter_is_not_replayed(self):
         self.start_broker()
         subprocess.run(["mosquitto_pub", "-r", "-t", "openv/setTempWWsoll", "-m", "60"], check=True)
-        self.start(["bashio", "/etc/services.d/vclient_sub/run"], "sub")
+        self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")
         time.sleep(2)
         self.assertNotIn("setTempWWsoll 60", self.boiler.commands)
 
     def test_unauthorized_setter_is_rejected(self):
         self.start_broker()
-        _, log = self.start(["bashio", "/etc/services.d/vclient_sub/run"], "sub")
-        time.sleep(1)
+        _, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")
+        wait_for(lambda: Path("/run/vcontrold/subscriber_alive").exists())
         subprocess.run(["mosquitto_pub", "-t", "openv/setArbitrary", "-m", "1"], check=True)
         wait_for(lambda: "Ignoring unauthorized setter" in log.read_text())
         self.assertNotIn("setArbitrary 1", self.boiler.commands)
 
     def test_live_retained_setter_is_rejected(self):
         self.start_broker()
-        self.start(["bashio", "/etc/services.d/vclient_sub/run"], "sub")
+        self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")
         wait_for(lambda: Path("/run/vcontrold/subscriber_alive").exists())
         subprocess.run(["mosquitto_pub", "-r", "-t", "openv/setTempWWsoll", "-m", "60"], check=True)
         time.sleep(1)
@@ -222,7 +222,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_multiline_setter_cannot_inject_another_command(self):
         self.start_broker()
-        self.start(["bashio", "/etc/services.d/vclient_sub/run"], "sub")
+        self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")
         time.sleep(1)
         subprocess.run([
             "mosquitto_pub", "-t", "openv/setTempWWsoll",
@@ -233,8 +233,8 @@ class RuntimeTests(unittest.TestCase):
 
     def test_oversized_setter_is_not_sent_to_vclient(self):
         self.start_broker()
-        self.start(["bashio", "/etc/services.d/vclient_sub/run"], "sub")
-        time.sleep(1)
+        self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")
+        wait_for(lambda: Path("/run/vcontrold/subscriber_alive").exists())
         subprocess.run(["mosquitto_pub", "-t", "openv/setTempWWsoll", "-m", "9" * 512], check=True)
         time.sleep(1)
         self.assertEqual(self.boiler.commands, [])
@@ -242,8 +242,8 @@ class RuntimeTests(unittest.TestCase):
     def test_boiler_error_is_not_reported_as_successful_setter(self):
         self.start_broker()
         self.boiler.value = "ERR: command unknown"
-        _, log = self.start(["bashio", "/etc/services.d/vclient_sub/run"], "sub")
-        time.sleep(1)
+        _, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")
+        wait_for(lambda: Path("/run/vcontrold/subscriber_alive").exists())
         subprocess.run(["mosquitto_pub", "-t", "openv/setUnknown", "-m", "1"], check=True)
         wait_for(lambda: "Failed to execute" in log.read_text())
         self.assertNotIn("executed successfully", log.read_text())
@@ -276,8 +276,8 @@ class RuntimeTests(unittest.TestCase):
         self.options["commands"] = ["getTempWWsoll:FLOAT:300"]
         self.write_options()
         self.start_broker()
-        _, log = self.start(["bashio", "/etc/services.d/vclient_sub/run"], "sub")
-        time.sleep(1)
+        _, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")
+        wait_for(lambda: Path("/run/vcontrold/subscriber_alive").exists())
         return log
 
     def send_setter(self):
@@ -314,7 +314,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_broker_restart_resumes_values(self):
         self.start_broker()
-        process, log = self.start(["bashio", "/etc/services.d/vclient_pub/run"], "pub")
+        process, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")
         self.assertEqual(self.read_message(), "21.500000")
         self.broker.terminate()
         self.broker.wait(timeout=3)

@@ -23,5 +23,16 @@ fi
 if [[ ! "${VCONTROL_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] || (( VCONTROL_PORT > 65535 )); then
     bashio::exit.nok "vcontrol_port must be between 1 and 65535."
 fi
-export REFRESH_RATE COMMAND_TIMEOUT VCONTROL_HOST VCONTROL_PORT
-bashio::log.info "vcontrold endpoint: ${VCONTROL_HOST}:${VCONTROL_PORT}; poll timeout: ${COMMAND_TIMEOUT}s."
+# Legacy command_timeout remains a ceiling, not an unbounded write timeout.
+POLL_TIMEOUT=$(( COMMAND_TIMEOUT < 120 ? COMMAND_TIMEOUT : 120 ))
+SETTER_TIMEOUT=$(( COMMAND_TIMEOUT < 20 ? COMMAND_TIMEOUT : 20 ))
+LOCK_TIMEOUT=45
+if bashio::config.has_value 'poll_timeout'; then POLL_TIMEOUT=$(bashio::config 'poll_timeout'); fi
+if bashio::config.has_value 'setter_timeout'; then SETTER_TIMEOUT=$(bashio::config 'setter_timeout'); fi
+if bashio::config.has_value 'lock_timeout'; then LOCK_TIMEOUT=$(bashio::config 'lock_timeout'); fi
+for setting in POLL_TIMEOUT SETTER_TIMEOUT LOCK_TIMEOUT; do
+    [[ "${!setting}" =~ ^[1-9][0-9]{0,2}$ ]] || bashio::exit.nok "Invalid ${setting}."
+done
+(( POLL_TIMEOUT <= 600 && SETTER_TIMEOUT <= 120 && LOCK_TIMEOUT <= 600 )) || bashio::exit.nok "Timeout exceeds configured maximum."
+export REFRESH_RATE COMMAND_TIMEOUT POLL_TIMEOUT SETTER_TIMEOUT LOCK_TIMEOUT VCONTROL_HOST VCONTROL_PORT
+bashio::log.info "vcontrold endpoint: ${VCONTROL_HOST}:${VCONTROL_PORT}; poll timeout: ${POLL_TIMEOUT}s; setter timeout: ${SETTER_TIMEOUT}s; lock timeout: ${LOCK_TIMEOUT}s."

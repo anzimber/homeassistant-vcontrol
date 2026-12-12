@@ -69,11 +69,24 @@ assert_file_contains "${tmp_dir}/run/2_mqtt.tmpl" '$R2'
 assert_file_contains "${tmp_dir}/run/2_mqtt.tmpl" '$3'
 assert_eq $'getTempA' "$(cat "${tmp_dir}/run/poll_groups/30/commands.txt")" "fast poll group"
 assert_file_contains "${tmp_dir}/run/poll_groups/30/template.tmpl" '$1'
-assert_eq "495" "$(cat "${tmp_dir}/run/poll_groups/30/health_max_age")" "per-group health budget"
+assert_eq 
+assert_eq "240" "$(cat "${tmp_dir}/run/poll_groups/30/health_max_age")" "per-group health budget"
 assert_eq $'getError0' "$(cat "${tmp_dir}/run/poll_groups/3600/commands.txt")" "hourly poll group"
 assert_file_contains "${tmp_dir}/run/poll_groups/3600/template.tmpl" '$R1'
 assert_eq $'getTempWWsoll' "$(cat "${tmp_dir}/run/poll_groups/60/commands.txt")" "default refresh poll group"
-assert_eq "11205" "$(cat "${tmp_dir}/run/health_max_age")" "health budget for hourly poll group"
+assert_eq "240" "$(cat "${tmp_dir}/run/health_max_age")" "global budget follows fastest poll group"
+assert_file_contains "${tmp_dir}/run/vcontrold.xml" 'device="2098"'
+assert_file_contains "${tmp_dir}/run/vcontrold.xml" "href=\"${tmp_dir}/etc/vcontrold/vito.xml\""
+assert_file_contains "${tmp_dir}/capture/vcontrold-args.txt" "${tmp_dir}/run/vcontrold.xml"
+assert_file_contains "${tmp_dir}/capture/vcontrold-args.txt" "${TEST_SERIAL_DEVICE:-${TEST_TTY:-/dev/null}}"
+
+printf 'PASS: %s\n' "$(basename "$0")"
+getTempA\tFLOAT' "$(cat "${tmp_dir}/run/poll_groups/30/types.txt")" "typed poll metadata"
+assert_eq "240" "$(cat "${tmp_dir}/run/poll_groups/30/health_max_age")" "per-group health budget"
+assert_eq $'getError0' "$(cat "${tmp_dir}/run/poll_groups/3600/commands.txt")" "hourly poll group"
+assert_file_contains "${tmp_dir}/run/poll_groups/3600/template.tmpl" '$R1'
+assert_eq $'getTempWWsoll' "$(cat "${tmp_dir}/run/poll_groups/60/commands.txt")" "default refresh poll group"
+assert_eq "240" "$(cat "${tmp_dir}/run/health_max_age")" "global budget follows fastest poll group"
 assert_file_contains "${tmp_dir}/run/vcontrold.xml" 'device="2098"'
 assert_file_contains "${tmp_dir}/run/vcontrold.xml" "href=\"${tmp_dir}/etc/vcontrold/vito.xml\""
 assert_file_contains "${tmp_dir}/capture/vcontrold-args.txt" "${tmp_dir}/run/vcontrold.xml"
