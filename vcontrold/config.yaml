@@ -1,6 +1,6 @@
 # https://contributors.home-assistant.io/apps/reference/configuration/
 name: Vcontrol add-on
-version: "1.17.0"
+version: "1.17.1"
 breaking_versions:
   - "1.17.0"
   - "1.16.0"

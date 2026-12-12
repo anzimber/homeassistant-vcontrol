@@ -36,6 +36,7 @@ class Boiler(socketserver.ThreadingTCPServer):
         self.commands = []
         self.apply_setter = False
         self.fail_getter = False
+        self.failed_commands = set()
 
 
 class BoilerConnection(socketserver.StreamRequestHandler):
@@ -56,7 +57,7 @@ class BoilerConnection(socketserver.StreamRequestHandler):
                 if command.startswith("set") and self.server.apply_setter:
                     self.server.value = command.split(" ", 1)[1] + " Grad Celsius"
                     response = "OK"
-                if command.startswith("get") and self.server.fail_getter:
+                if command in self.server.failed_commands or (command.startswith("get") and self.server.fail_getter):
                     response = "ERR: command unknown"
                 self.wfile.write((response + "\nvctrld>").encode())
         except (BrokenPipeError, ConnectionResetError):
@@ -148,6 +149,28 @@ class RuntimeTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.rstrip("\n")
+
+    def test_partial_poll_publishes_good_values_and_retries_only_bad(self):
+        self.options["commands"] = ["getTempA:FLOAT:3600", "getError0:STRING:3600"]
+        self.options["vcontrol_host"] = "boiler.test"
+        self.write_options()
+        result = self.run_script("vcontrold/run", env={"TAIL_BIN": "/bin/true"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.options["vcontrol_host"] = "127.0.0.1"
+        self.write_options()
+        self.start_broker()
+        self.boiler.failed_commands.add("getError0")
+        _, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")
+        self.assertEqual(self.read_message(), "21.500000")
+        wait_for(lambda: "Partial poll" in log.read_text())
+        status = json.loads(self.read_message("openv/pollHealth3600"))
+        self.assertTrue(status["degraded"])
+        self.assertIn("getError0", status["last_errors"])
+        self.boiler.failed_commands.clear()
+        self.assertEqual(self.read_message("openv/getError0"), self.boiler.value)
+        self.assertEqual(self.boiler.commands.count("getTempA"), 1)
+        self.assertGreaterEqual(self.boiler.commands.count("getError0"), 2)
+        wait_for(lambda: not json.loads(self.read_message("openv/pollHealth3600"))["degraded"])
 
     def test_publisher_reports_broker_failure_and_recovers(self):
         process, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")

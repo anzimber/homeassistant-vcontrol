@@ -6,7 +6,7 @@ declare -r runtime_dir="${RUNTIME_DIR:-/run/vcontrold}"
 declare -r groups_dir="${runtime_dir}/poll_groups"
 declare -r runtime_output_file="${runtime_dir}/values.txt"
 declare interval group_dir commands_file template_file now
-declare -A next_due=()
+declare -A next_due=() retry_due=() retry_delay=()
 
 source "${services_dir}/get_vcontrold_settings.sh"
 source "${services_dir}/get_mqtt_settings.sh"
@@ -46,27 +46,67 @@ mqtt_publish_batch() {
     return 1
 }
 
+record_status() {
+    local group_path=$1 report=$2 outcome=$3 mode=$4 status diagnostic
+    if ! status=$(printf '%s\n' "${report}" | python3 "${MQTT_HELPER}" status "${group_path}" "${outcome}" "${mode}"); then
+        bashio::log.warning "Unable to update poll diagnostics."
+        return 0
+    fi
+    if [[ "${outcome}" != mqtt_failure ]]; then
+        diagnostic=$(jq -cn --arg c "pollHealth${group_path##*/}" --arg v "${status}" '[[ $c, $v ]]')
+        mqtt_publish_batch "${diagnostic}" || bashio::log.warning "Poll diagnostic publication failed."
+    fi
+}
+
 publish_group_locked() {
-    local group_interval=$1 group_path=$2 batch local_expected
+    local group_interval=$1 group_path=$2 mode=$3 work_path report batch good bad failed rc=0
+    local empty_report='{"values":[],"errors":{}}'
+    work_path="${group_path}"
+    [[ "${mode}" != retry ]] || work_path="${group_path}/retry"
     rm -f "${runtime_output_file}"
-    if ! timeout --kill-after=5 "${POLL_TIMEOUT}" vclient \
-        -h "${VCONTROL_HOST}" -p "${VCONTROL_PORT}" -f "${group_path}/commands.txt" \
-        -t "${group_path}/template.tmpl" -o "${runtime_output_file}"; then
-        bashio::log.error "vclient read failed or timed out after ${POLL_TIMEOUT}s for ${group_interval}s group; retrying when due."
+    timeout --kill-after=5 "${POLL_TIMEOUT}" vclient \
+        -h "${VCONTROL_HOST}" -p "${VCONTROL_PORT}" -f "${work_path}/commands.txt" \
+        -t "${work_path}/template.tmpl" -o "${runtime_output_file}" || rc=$?
+    # vclient returns 3 for completed requests with server errors.
+    # Other nonzero codes include timeouts/transport failures.
+    if (( rc != 0 && rc != 3 )); then
+        bashio::log.error "vclient read failed or timed out after ${POLL_TIMEOUT}s for ${group_interval}s group."
+        record_status "${group_path}" "${empty_report}" read_failure "${mode}"
         return 1
     fi
-    if ! batch=$(python3 "${MQTT_HELPER}" parse "${group_path}" "${runtime_output_file}"); then
-        bashio::log.warning "Invalid or incomplete vcontrold response for ${group_interval}s group; no values published."
+    if ! report=$(python3 "${MQTT_HELPER}" parse-partial "${work_path}" "${runtime_output_file}"); then
+        bashio::log.warning "Invalid or incomplete framing for ${group_interval}s group; no values published."
+        record_status "${group_path}" "${empty_report}" protocol_failure "${mode}"
         return 1
     fi
-    local_expected=$(wc -l < "${group_path}/commands.txt")
+    good=$(jq -r '.values | length' <<< "${report}")
+    bad=$(jq -r '.errors | length' <<< "${report}")
+    if (( rc == 3 && bad == 0 )); then
+        record_status "${group_path}" "${empty_report}" protocol_failure "${mode}"
+        return 1
+    fi
+    if (( bad > 0 )); then
+        failed=$(jq -c '.errors' <<< "${report}")
+        bashio::log.warning "Partial poll ${group_interval}s: ${good} valid, ${bad} rejected: ${failed}"
+        printf '%s\n' "${report}" | python3 "${MQTT_HELPER}" retry "${group_path}" || return 1
+    fi
+    if (( good == 0 )); then
+        record_status "${group_path}" "${report}" no_valid_values "${mode}"
+        return 2
+    fi
+    batch=$(jq -c '.values' <<< "${report}")
     if ! mqtt_publish_batch "${batch}"; then
         bashio::log.error "MQTT publication failed for ${group_interval}s group; retrying on the next poll."
+        record_status "${group_path}" "${report}" mqtt_failure "${mode}"
         source "${services_dir}/get_mqtt_settings.sh"
         return 1
     fi
     touch "${runtime_dir}/last_success" "${group_path}/last_success"
-    bashio::log.info "Published ${local_expected} values to MQTT (interval ${group_interval}s)."
+    bashio::log.info "Published ${good} values to MQTT (interval ${group_interval}s)."
+    record_status "${group_path}" "${report}" published "${mode}"
+    if (( bad > 0 )); then return 2; fi
+    rm -rf "${group_path}/retry"
+    touch "${group_path}/last_complete"
     return 0
 }
 
@@ -91,12 +131,29 @@ while true; do
         template_file="${group_dir}/template.tmpl"
         [[ "${interval}" =~ ^[1-9][0-9]{0,4}$ && -s "${commands_file}" && -s "${template_file}" ]] || continue
         if [[ -z "${next_due[${interval}]:-}" ]] || (( now >= next_due[${interval}] )); then
-            if publish_group "${interval}" "${group_dir}"; then
+            result=0
+            publish_group "${interval}" "${group_dir}" full || result=$?
+            if (( result == 0 )); then
                 next_due[${interval}]=$(( $(date +%s) + interval ))
+                unset 'retry_due[$interval]' 'retry_delay[$interval]'
+            elif (( result == 2 )); then
+                next_due[${interval}]=$(( $(date +%s) + interval ))
+                retry_delay[${interval}]=${REFRESH_RATE}
+                retry_due[${interval}]=$(( $(date +%s) + REFRESH_RATE ))
             else
-                # Retry failed groups on the default cadence rather than waiting
-                # up to an hour for the next scheduled poll.
                 next_due[${interval}]=$(( $(date +%s) + REFRESH_RATE ))
+                unset 'retry_due[$interval]' 'retry_delay[$interval]'
+            fi
+        elif [[ -n "${retry_due[${interval}]:-}" && -s "${group_dir}/retry/commands.txt" ]] && (( now >= retry_due[${interval}] )); then
+            result=0
+            publish_group "${interval}" "${group_dir}" retry || result=$?
+            if (( result == 0 )); then
+                unset 'retry_due[$interval]' 'retry_delay[$interval]'
+            else
+                delay=$(( retry_delay[${interval}] * 2 ))
+                (( delay <= 900 )) || delay=900
+                retry_delay[${interval}]=${delay}
+                retry_due[${interval}]=$(( $(date +%s) + delay ))
             fi
         fi
     done < <(find "${groups_dir}" -mindepth 1 -maxdepth 1 -type d -printf '%f\t%p\n' | sort -n -k1,1 | cut -f2-)
