@@ -88,9 +88,9 @@ publish_group_locked() {
     if (( bad > 0 )); then
         failed=$(jq -c '.errors' <<< "${report}")
         bashio::log.warning "Partial poll ${group_interval}s: ${good} valid, ${bad} rejected: ${failed}"
-        printf '%s\n' "${report}" | python3 "${MQTT_HELPER}" retry "${group_path}" || return 1
     fi
     if (( good == 0 )); then
+        printf '%s\n' "${report}" | python3 "${MQTT_HELPER}" retry "${group_path}" || return 1
         record_status "${group_path}" "${report}" no_valid_values "${mode}"
         return 2
     fi
@@ -104,7 +104,12 @@ publish_group_locked() {
     touch "${runtime_dir}/last_success" "${group_path}/last_success"
     bashio::log.info "Published ${good} values to MQTT (interval ${group_interval}s)."
     record_status "${group_path}" "${report}" published "${mode}"
-    if (( bad > 0 )); then return 2; fi
+    # Remove recovered commands from the retry list only after MQTT acknowledgement.
+    # An interrupted publication must leave the entire previous subset eligible.
+    if (( bad > 0 )); then
+        printf '%s\n' "${report}" | python3 "${MQTT_HELPER}" retry "${group_path}" || return 1
+        return 2
+    fi
     rm -rf "${group_path}/retry"
     touch "${group_path}/last_complete"
     return 0

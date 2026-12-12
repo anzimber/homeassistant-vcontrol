@@ -143,7 +143,14 @@ def group_status(directory, report, outcome, mode):
     status["mqtt_failures"] += int(outcome == "mqtt_failure")
     status["failed_values"] += len(errors)
     status["good_values"] += len(report.get("values", [])) if outcome == "published" else 0
-    status.update(last_outcome=outcome, last_errors=errors,
+    # A transport/MQTT failure must not clear unresolved errors from a prior
+    # partial poll. A valid but unpublished record has not recovered yet.
+    pending = dict(status.get("last_errors", {}))
+    if outcome == "published" or outcome == "no_valid_values":
+        pending = errors
+    else:
+        pending.update(errors)
+    status.update(last_outcome=outcome, last_errors=pending,
                   degraded=bool(errors) or outcome != "published",
                   updated=int(time.time()))
     if outcome == "published":

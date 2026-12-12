@@ -172,6 +172,33 @@ class RuntimeTests(unittest.TestCase):
         self.assertGreaterEqual(self.boiler.commands.count("getError0"), 2)
         wait_for(lambda: not json.loads(self.read_message("openv/pollHealth3600"))["degraded"])
 
+    def test_partial_retry_broker_outage_keeps_unpublished_commands(self):
+        self.options.update(refresh=3, commands=["getTempA:FLOAT:3600",
+                            "getError0:STRING:3600", "getError1:STRING:3600"],
+                            vcontrol_host="boiler.test")
+        self.write_options()
+        result = self.run_script("vcontrold/run", env={"TAIL_BIN": "/bin/true"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.options["vcontrol_host"] = "127.0.0.1"
+        self.write_options()
+        self.start_broker()
+        self.boiler.failed_commands.update(("getError0", "getError1"))
+        _, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")
+        status = json.loads(self.read_message("openv/pollHealth3600"))
+        self.assertTrue(status["degraded"])
+        self.broker.terminate()
+        self.broker.wait(timeout=3)
+        self.boiler.failed_commands.remove("getError0")
+        wait_for(lambda: "MQTT publication failed" in log.read_text(), seconds=35)
+        retry = Path("/run/vcontrold/poll_groups/3600/retry/commands.txt")
+        self.assertEqual(set(retry.read_text().splitlines()), {"getError0", "getError1"})
+        self.start_broker()
+        self.assertEqual(self.read_message("openv/getError0"), self.boiler.value)
+        self.boiler.failed_commands.clear()
+        self.assertEqual(self.read_message("openv/getError1"), self.boiler.value)
+        wait_for(lambda: not json.loads(self.read_message("openv/pollHealth3600"))["degraded"])
+        self.assertEqual(self.boiler.commands.count("getTempA"), 1)
+
     def test_publisher_reports_broker_failure_and_recovers(self):
         process, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")
         wait_for(lambda: "failed" in log.read_text().lower())

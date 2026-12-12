@@ -74,6 +74,18 @@ class PollValidation(unittest.TestCase):
         with self.assertRaises(ValueError):
             transport.validate_poll(self.root, self.output)
 
+    def test_failed_mqtt_retry_preserves_pending_diagnostics(self):
+        report = {"values": [["getA", "21"]], "errors": {"diagB": "read_error"}}
+        with redirect_stdout(io.StringIO()):
+            transport.group_status(self.root, report, "published", "full")
+            transport.group_status(self.root, {"values": [["diagB", "ok"]], "errors": {}},
+                                   "mqtt_failure", "retry")
+        status = json.loads((self.root / "status.json").read_text())
+        self.assertTrue(status["degraded"])
+        self.assertEqual(status["last_errors"], {"diagB": "read_error"})
+        self.assertEqual(status["mqtt_failures"], 1)
+        self.assertEqual(status["good_values"], 1)
+
     def test_insecure_credentials_rejected(self):
         path = self.root / "credentials"
         path.write_text("{}")
