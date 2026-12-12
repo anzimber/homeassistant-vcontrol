@@ -10,7 +10,7 @@ arch:
   - aarch64
   - amd64
 init: false
-log_format: text
+log_format: plain
 startup: services
 uart: false
 options:
