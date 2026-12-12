@@ -142,10 +142,10 @@ class RuntimeTests(unittest.TestCase):
                 return False
         wait_for(ready)
 
-    def read_message(self, topic="openv/getTempA"):
+    def read_message(self, topic="openv/getTempA", seconds=8):
         result = subprocess.run(
-            ["mosquitto_sub", "-h", "127.0.0.1", "-t", topic, "-C", "1", "-W", "8"],
-            capture_output=True, text=True, timeout=10,
+            ["mosquitto_sub", "-h", "127.0.0.1", "-t", topic, "-C", "1", "-W", str(seconds)],
+            capture_output=True, text=True, timeout=seconds + 2,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.rstrip("\n")
@@ -193,11 +193,23 @@ class RuntimeTests(unittest.TestCase):
         retry = Path("/run/vcontrold/poll_groups/3600/retry/commands.txt")
         self.assertEqual(set(retry.read_text().splitlines()), {"getError0", "getError1"})
         self.start_broker()
-        self.assertEqual(self.read_message("openv/getError0"), self.boiler.value)
+        # The failed publication doubles the retry delay from 3 to 6 seconds.
+        # The subsequent partial retry doubles it again to 12 seconds.
+        # Observe both retries with a deadline longer than the expected backoff;
+        # do not change the production scheduler just to satisfy an 8s test.
+        self.assertEqual(self.read_message("openv/getError0", seconds=20), self.boiler.value)
+        status_path = Path("/run/vcontrold/poll_groups/3600/status.json")
+        wait_for(lambda: json.loads(status_path.read_text())["last_outcome"] == "published"
+                 and json.loads(status_path.read_text())["last_errors"] == {"getError1": "read_error"},
+                 seconds=10)
+        wait_for(lambda: retry.read_text().splitlines() == ["getError1"], seconds=10)
         self.boiler.failed_commands.clear()
-        self.assertEqual(self.read_message("openv/getError1"), self.boiler.value)
+        self.assertEqual(self.read_message("openv/getError1", seconds=30), self.boiler.value)
         wait_for(lambda: not json.loads(self.read_message("openv/pollHealth3600"))["degraded"])
         self.assertEqual(self.boiler.commands.count("getTempA"), 1)
+        self.assertGreaterEqual(self.boiler.commands.count("getError0"), 3)
+        self.assertGreaterEqual(self.boiler.commands.count("getError1"), 4)
+        self.assertFalse(retry.exists())
 
     def test_publisher_reports_broker_failure_and_recovers(self):
         process, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")
