@@ -34,6 +34,8 @@ class Boiler(socketserver.ThreadingTCPServer):
         self.stalled = False
         self.value = "21.5 Grad Celsius"
         self.commands = []
+        self.apply_setter = False
+        self.fail_getter = False
 
 
 class BoilerConnection(socketserver.StreamRequestHandler):
@@ -50,7 +52,13 @@ class BoilerConnection(socketserver.StreamRequestHandler):
                     # A peer making partial progress defeats vclient's per-byte alarm.
                     self.wfile.write(b" ")
                     time.sleep(0.1)
-                self.wfile.write((self.server.value + "\nvctrld>").encode())
+                response = self.server.value
+                if command.startswith("set") and self.server.apply_setter:
+                    self.server.value = command.split(" ", 1)[1] + " Grad Celsius"
+                    response = "OK"
+                if command.startswith("get") and self.server.fail_getter:
+                    response = "ERR: command unknown"
+                self.wfile.write((response + "\nvctrld>").encode())
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -223,6 +231,46 @@ class RuntimeTests(unittest.TestCase):
         subprocess.run(["mosquitto_pub", "-t", "openv/setUnknown", "-m", "1"], check=True)
         wait_for(lambda: "Failed to execute" in log.read_text())
         self.assertNotIn("executed successfully", log.read_text())
+
+    def start_readback_test(self):
+        self.options["commands"] = ["getTempWWsoll:FLOAT:300"]
+        self.write_options()
+        self.start_broker()
+        _, log = self.start(["bashio", "/etc/services.d/vclient_sub/run"], "sub")
+        time.sleep(1)
+        return log
+
+    def send_setter(self):
+        subprocess.run(["mosquitto_pub", "-t", "openv/setTempWWsoll", "-m", "45"], check=True)
+
+    def test_setter_publishes_verified_value_without_waiting_for_poll(self):
+        self.boiler.apply_setter = True
+        log = self.start_readback_test()
+        self.send_setter()
+        wait_for(lambda: "Readback verified" in log.read_text())
+        self.assertEqual(self.read_message("openv/getTempWWsoll"), "45.000000")
+        self.assertEqual([c for c in self.boiler.commands if c != "quit"],
+                         ["setTempWWsoll 45", "getTempWWsoll"])
+
+    def test_setter_mismatch_publishes_actual_not_requested_value(self):
+        log = self.start_readback_test()
+        self.send_setter()
+        wait_for(lambda: "Readback mismatch" in log.read_text())
+        self.assertEqual(self.read_message("openv/getTempWWsoll"), "21.500000")
+        self.assertNotIn("Readback verified", log.read_text())
+
+    def test_failed_getter_never_publishes_requested_value(self):
+        self.boiler.apply_setter = True
+        self.boiler.fail_getter = True
+        log = self.start_readback_test()
+        self.send_setter()
+        wait_for(lambda: "immediate verification was incomplete" in log.read_text())
+        result = subprocess.run(
+            ["mosquitto_sub", "-t", "openv/getTempWWsoll", "-C", "1", "-W", "1"],
+            capture_output=True, text=True, timeout=3,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
 
     def test_broker_restart_resumes_values(self):
         self.start_broker()

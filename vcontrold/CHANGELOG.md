@@ -1,5 +1,12 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 1.15.2
+
+- Immediately read and publish the actual value after a successful setter when a matching getter is configured.
+- Log readback mismatches and failures separately from setter execution.
+- Serialize polling and setter readback/publication to prevent stale MQTT updates.
+- Add runtime regression tests for verified, mismatched and failed readbacks.
+
 ## 1.15.1
 
 - Retry failed command groups on the default cadence instead of waiting for their full interval.
