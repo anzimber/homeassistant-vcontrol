@@ -1,4 +1,4 @@
-# https://developers.home-assistant.io/docs/add-ons/configuration#add-on-dockerfile
+# https://contributors.home-assistant.io/apps/guides/dockerfile/
 ARG BUILD_FROM=ghcr.io/home-assistant/base-debian:trixie-2026.11.1
 FROM ${BUILD_FROM}
 
@@ -7,7 +7,7 @@ ARG BUILD_ARCH
 LABEL \
     io.hass.version="${BUILD_VERSION}" \
     io.hass.arch="${BUILD_ARCH}" \
-    io.hass.type="addon" \
+    io.hass.type="app" \
     io.hass.name="Vcontrol add-on" \
     io.hass.description="MQTT bridge for Viessmann vcontrold" \
     io.hass.url="https://github.com/anzimber/homeassistant-vcontrol" \
