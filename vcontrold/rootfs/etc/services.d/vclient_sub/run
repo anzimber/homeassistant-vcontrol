@@ -147,7 +147,7 @@ while true; do
             request="${command}"
         fi
 
-        # vclient 0.98.12 uses a 512-byte command buffer, including the terminator.
+        # Preserve the established bridge request-size limit even with newer clients.
         if (( $(LC_ALL=C printf '%s' "${request}" | wc -c) > 511 )); then
             bashio::log.warning "Ignoring oversized setter request for ${command}."
             continue

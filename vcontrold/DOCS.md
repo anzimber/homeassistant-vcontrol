@@ -1,6 +1,6 @@
 # Home Assistant Add-on: Vcontrol add-on
 
-This add-on targets current 64-bit Home Assistant systems (`aarch64`, `amd64`).
+This app targets current 64-bit Home Assistant systems (`aarch64`, `amd64`). The bundled vcontrold and vclient come from the maintainer fork (`anzimber/vcontrold`), based on upstream 0.98.36 and pinned to a full commit in the Dockerfile. Updating this app does not update a remote daemon.
 
 ## How to use
 Once installed, the add-on fetches data from `vcontrold` and pushes it to the MQTT topic `openv` by executing the commands provided in the configuration and publishing the returned values into a corresponding topic for that specific command. A list of all possible commands and formats can be found in **/etc/vcontrold/vito.xml**.

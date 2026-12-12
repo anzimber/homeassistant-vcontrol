@@ -16,7 +16,11 @@ LABEL \
     org.opencontainers.image.source="https://github.com/anzimber/homeassistant-vcontrol" \
     org.opencontainers.image.licenses="Apache-2.0"
 
-ENV VCONTROLD_VERSION="v0.98.12"
+ARG VCONTROLD_REPOSITORY=https://github.com/anzimber/vcontrold.git
+ARG VCONTROLD_REVISION=5668ad2ad69fc92a1447cf1ac2fb00a8630f2a03
+LABEL org.opencontainers.image.vcontrold.source="${VCONTROLD_REPOSITORY}" \
+      org.opencontainers.image.vcontrold.revision="${VCONTROLD_REVISION}" \
+      org.opencontainers.image.vcontrold.upstream-version="0.98.36"
 
 RUN \
     apt-get update && \
@@ -29,8 +33,12 @@ RUN \
         libxml2-dev \
         util-linux \
         mosquitto-clients && \
-    git clone --depth 1 --branch "${VCONTROLD_VERSION}" https://github.com/openv/vcontrold.git /tmp/vcontrold && \
-    cmake -S /tmp/vcontrold -B /tmp/vcontrold/build -DMANPAGES=OFF && \
+    git init /tmp/vcontrold && \
+    git -C /tmp/vcontrold remote add origin "${VCONTROLD_REPOSITORY}" && \
+    git -C /tmp/vcontrold fetch --depth 1 origin "${VCONTROLD_REVISION}" && \
+    git -C /tmp/vcontrold checkout --detach FETCH_HEAD && \
+    test "$(git -C /tmp/vcontrold rev-parse HEAD)" = "${VCONTROLD_REVISION}" && \
+    cmake -S /tmp/vcontrold -B /tmp/vcontrold/build -DMANPAGES=OFF -DBUILD_TESTING=OFF && \
     cmake --build /tmp/vcontrold/build --parallel "$(nproc)" && \
     cmake --install /tmp/vcontrold/build && \
     apt-get purge -y --auto-remove \
