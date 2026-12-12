@@ -107,7 +107,7 @@ do
     interval=${command_entry#*:}
     [[ "${command_entry}" == *:* ]] || interval=${REFRESH_RATE}
 
-    if [[ ! "${cmd}" =~ ^get[a-zA-Z0-9_]+$ || ! "${type}" =~ ^(FLOAT|STRING)$ \
+    if [[ ! "${cmd}" =~ ^(get|diag|probe|lese|read)[a-zA-Z0-9_]+$ || ! "${type}" =~ ^(FLOAT|STRING)$ \
         || ! "${interval}" =~ ^[1-9][0-9]{0,5}$ ]] || (( interval > 86400 )); then
         bashio::log.warning "Skipping invalid command entry at position ${i}: ${command_entry}"
         i=$((i-1))

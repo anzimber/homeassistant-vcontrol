@@ -33,7 +33,7 @@ trap '' PIPE
 mqtt_publish_batch() {
     local batch=$1 reply
     if [[ -z "${publisher_pid:-}" ]]; then
-        coproc PUBLISHER { python3 "${MQTT_HELPER}" publish "${MQTT_SETTINGS_FILE}"; }
+        coproc PUBLISHER { exec 9>&-; exec python3 "${MQTT_HELPER}" publish "${MQTT_SETTINGS_FILE}"; }
         publisher_pid=${PUBLISHER_PID}
         exec {publisher_in}>&"${PUBLISHER[1]}"
         exec {publisher_out}<&"${PUBLISHER[0]}"

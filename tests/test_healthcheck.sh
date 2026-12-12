@@ -25,4 +25,11 @@ touch -d '10 minutes ago' "${tmp_dir}/started"
 if bash "${repo_root}/vcontrold/rootfs/etc/services.d/healthcheck.sh"; then
     fail "startup grace must expire without a first publication"
 fi
+# The new subscriber heartbeat must also be fresh.
+touch "${tmp_dir}/started" "${tmp_dir}/last_success" "${tmp_dir}/subscriber_required" "${tmp_dir}/subscriber_alive"
+bash "${repo_root}/vcontrold/rootfs/etc/services.d/healthcheck.sh" || fail "healthy publisher and subscriber"
+touch -d '2 minutes ago' "${tmp_dir}/subscriber_alive"
+if bash "${repo_root}/vcontrold/rootfs/etc/services.d/healthcheck.sh"; then
+    fail "stale subscriber should be unhealthy"
+fi
 printf 'PASS: %s\n' "$(basename "$0")"

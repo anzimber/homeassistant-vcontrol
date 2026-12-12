@@ -204,6 +204,44 @@ class RuntimeTests(unittest.TestCase):
         time.sleep(2)
         self.assertNotIn("setTempWWsoll 60", self.boiler.commands)
 
+    def test_persistent_mqtt_connection_across_polls(self):
+        self.start_broker()
+        self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")
+        self.assertEqual(self.read_message(), "21.500000")
+        self.boiler.value = "23.5 Grad Celsius"
+        wait_for(lambda: self.read_message() == "23.500000")
+        # Broker logs one bridge connection plus the short-lived test readers.
+        broker_log = Path(self.tmp.name, "broker.log").read_text()
+        self.assertEqual(broker_log.count("p5, c1"), 1, broker_log)
+
+    def test_setter_lock_is_bounded(self):
+        self.options["lock_timeout"] = 1
+        self.write_options()
+        self.start_broker()
+        _, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")
+        wait_for(lambda: Path("/run/vcontrold/subscriber_alive").exists())
+        lock = subprocess.Popen(["flock", "/run/vcontrold/io.lock", "sleep", "5"])
+        try:
+            time.sleep(0.2)
+            subprocess.run(["mosquitto_pub", "-t", "openv/setTempWWsoll", "-m", "45"], check=True)
+            wait_for(lambda: "Could not acquire" in log.read_text(), seconds=4)
+            self.assertNotIn("setTempWWsoll 45", self.boiler.commands)
+        finally:
+            lock.terminate()
+            lock.wait()
+
+    def test_setter_rate_limit(self):
+        self.options["setter_min_interval"] = 10
+        self.write_options()
+        self.start_broker()
+        _, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")
+        wait_for(lambda: Path("/run/vcontrold/subscriber_alive").exists())
+        self.send_setter()
+        wait_for(lambda: "setTempWWsoll 45" in self.boiler.commands)
+        subprocess.run(["mosquitto_pub", "-t", "openv/setTempWWsoll", "-m", "46"], check=True)
+        wait_for(lambda: "Ignoring rate-limited setter" in log.read_text())
+        self.assertNotIn("setTempWWsoll 46", self.boiler.commands)
+
     def test_unauthorized_setter_is_rejected(self):
         self.start_broker()
         _, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")

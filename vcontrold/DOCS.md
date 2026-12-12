@@ -1,3 +1,13 @@
+# Security and migration in 1.17.0
+
+- **Local XML:** Before updating, copy any custom files from the legacy Home Assistant vcontrold folder to the app configuration folder (vito.xml and vcontrold.xml). This app no longer mounts the whole Home Assistant configuration. Existing files in the dedicated app directory still work. Remote vcontrold needs no XML migration.
+- **MQTT write allowlist:** The default allows normal heat-curve, room-temperature, hot-water, mode, party and circulation setters. Add custom commands explicitly to allowed_setters; an empty list disables writes. Maintenance, counter and raw coding setters are not enabled by default. Names are case-sensitive. Poll names start with get, diag, probe, lese or read. The broker must support MQTT 5. Retained commands and expired queued commands are rejected.
+- **TLS:** Set mqtt_tls to true with an explicit hostname and optional mqtt_ca_file (relative to /config). Default TLS port 8883, unless mqtt_port is specified. The hostname and CA are verified; no insecure mode. The normal local broker configuration remains supported without TLS.
+- **Timeouts:** command_timeout is the legacy ceiling used to derive default poll_timeout (at most 120s) and setter_timeout (at most 20s). lock_timeout defaults to 45s. Override individually only where necessary. setter_min_interval defaults to one second; writes older than 30s are dropped. Poll batches publish only after every response is validated.
+- **Credentials:** No MQTT password in command arguments or exported shell variables; a private runtime file is removed on ordinary shutdown. Supervisor options and Bashio's own cache remain trusted secret storage; the container root user can read them.
+- **Watchdog:** Health checks include the fastest poll, all individual groups and the subscribed MQTT client. Enable the Supervisor watchdog after validating the broker and daemon in your installation. A prolonged external outage can otherwise cause restart loops.
+- **Release:** CI runs on amd64 and arm64; fixable HIGH/CRITICAL vulnerabilities and detected secrets block release. Unfixed findings remain in the full scan for manual review. Signed GHCR release images are not selected in config.yaml until publication and Home Assistant pull have been verified. Weekly security builds do not overwrite stable version tags.
+
 # Home Assistant Add-on: Vcontrol add-on
 
 This app targets current 64-bit Home Assistant systems (`aarch64`, `amd64`). The bundled vcontrold and vclient come from the maintainer fork (`anzimber/vcontrold`), based on upstream 0.98.36 and pinned to a full commit in the Dockerfile. Updating this app does not update a remote daemon.

@@ -12,6 +12,7 @@ import time
 
 MAX_BATCH = 4096
 MAX_VALUE = 65536
+MAX_RESPONSE = 8 * 1024 * 1024
 MAX_SETTER = 511
 COMMAND = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
 NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\Z")
@@ -61,7 +62,9 @@ def parse_poll(directory, filename):
     if not expected or len(expected) > MAX_BATCH:
         raise ValueError("invalid poll group size")
     with open(filename, "rb") as file:
-        raw = file.read(MAX_BATCH * (MAX_VALUE + 256) + 1)
+        raw = file.read(MAX_RESPONSE + 1)
+    if len(raw) > MAX_RESPONSE:
+        raise ValueError("poll response too large")
     if not raw.endswith((b"\x1e", b"\x1e\n")):
         raise ValueError("incomplete vclient response")
     rows = raw.split(b"\x1e")
@@ -107,6 +110,8 @@ def make_client(config):
 def publish(config):
     mqtt, client = make_client(config)
     connected = threading.Event()
+    acknowledgements = {}
+    ack_lock = threading.Lock()
 
     def on_connect(_client, _userdata, _flags, reason, _props):
         if not reason.is_failure:
@@ -115,6 +120,11 @@ def publish(config):
     def on_disconnect(_client, _userdata, _flags, _reason, _props):
         connected.clear()
 
+    def on_publish(_client, _userdata, mid, reason, _props):
+        with ack_lock:
+            acknowledgements[mid] = not reason.is_failure
+
+    client.on_publish = on_publish
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
     client.connect_async(config["host"], config["port"], keepalive=30)
@@ -140,6 +150,9 @@ def publish(config):
                     info.wait_for_publish(timeout=max(0, deadline - time.monotonic()))
                     if not info.is_published():
                         raise TimeoutError("MQTT acknowledgement timeout")
+                    with ack_lock:
+                        if not acknowledgements.pop(info.mid, False):
+                            raise RuntimeError("Broker rejected publication")
                 print("OK", flush=True)
             except Exception:
                 # A failed batch must not be replayed after a later reconnect.
@@ -192,7 +205,7 @@ def subscribe(config, heartbeat):
         if now - last < 0.1:
             return
         last = now
-        print(json.dumps(dict(topic=message.topic, payload=value)), flush=True)
+        print(json.dumps(dict(topic=message.topic, payload=value, received=int(time.time()))), flush=True)
 
     client.on_connect = on_connect
     client.on_subscribe = on_subscribe

@@ -42,7 +42,11 @@ COPY --from=compile /opt/vcontrol-install/ /
 COPY rootfs /
 # Keep sources in their historical tree for maintainers; don't let S6 start
 # them twice through legacy discovery and the explicit S6-RC user bundle.
-RUN mkdir -p /usr/local/lib/vcontrol && mv /etc/services.d /usr/local/lib/vcontrol/services && mkdir -p /etc/services.d
+RUN mkdir -p /usr/local/lib/vcontrol/services && \
+    mv /etc/services.d/command_utils.sh /etc/services.d/get_mqtt_settings.sh \
+       /etc/services.d/get_vcontrold_settings.sh /etc/services.d/healthcheck.sh \
+       /etc/services.d/mqtt_transport.py /etc/services.d/vcontrold \
+       /etc/services.d/vclient_pub /etc/services.d/vclient_sub /usr/local/lib/vcontrol/services/
 ENV PYTHONDONTWRITEBYTECODE=1
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5m --retries=3 \
     CMD ["/bin/bash", "/usr/local/lib/vcontrol/services/healthcheck.sh"]
