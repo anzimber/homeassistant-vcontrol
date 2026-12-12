@@ -2,6 +2,9 @@
 
 ## 1.16.0
 
+- Accept the maintained vclient fork's JSON null success marker and the legacy empty error string while rejecting missing/error responses. Add a real-client JSON contract regression test.
+- Rely on Supervisor defaults for AppArmor, USB/UART and plain logging to satisfy the current app linter without broadening access.
+
 - Update the Home Assistant Debian Trixie base to 2026.11.1; apply Debian stable/security upgrades at build time.
 - Disable broad USB/UART access and provide an optional Supervisor-managed serial device selector. Local serial installations must select their adapter after upgrading; remote and network Optolink modes are unchanged.
 - Enable AppArmor and migrate the deprecated addon_config map to app_config; keep both config mounts read-only.

@@ -96,6 +96,8 @@ read_back_setter() (
     fi
 )
 
+# vclient 0.98.12 reports success as an empty error string; the maintained
+# fork reports JSON null. Require the error field and reject every other value.
 # Hold the same lock as the publisher from the write through publication.
 # This prevents a poll read before the SET from publishing stale data afterwards.
 execute_setter() {
@@ -106,7 +108,7 @@ execute_setter() {
     fi
     if response_text=$(timeout --kill-after=5 "${COMMAND_TIMEOUT}" vclient \
         -h "${VCONTROL_HOST}" -p "${VCONTROL_PORT}" -J -c "${request_text}") \
-        && jq -e 'type == "array" and length == 1 and .[0].error == ""' <<< "${response_text}" >/dev/null; then
+        && jq -e 'type == "array" and length == 1 and (.[0] | type == "object" and has("error") and (.error == "" or .error == null))' <<< "${response_text}" >/dev/null; then
         bashio::log.info "Command [${setter}] executed successfully."
         if ! read_back_setter "${setter}" "${requested}"; then
             bashio::log.warning "Command [${setter}] accepted, but immediate verification was incomplete."
