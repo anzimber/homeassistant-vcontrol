@@ -274,6 +274,9 @@ class RuntimeTests(unittest.TestCase):
         wait_for(lambda: Path("/run/vcontrold/subscriber_alive").exists())
         self.send_setter()
         wait_for(lambda: "setTempWWsoll 45" in self.boiler.commands)
+        # Separate the ingress flood limiter (100 ms) from the configurable
+        # setter limiter (10 seconds here); the latter must log its rejection.
+        time.sleep(0.25)
         subprocess.run(["mosquitto_pub", "-t", "openv/setTempWWsoll", "-m", "46"], check=True)
         wait_for(lambda: "Ignoring rate-limited setter" in log.read_text())
         self.assertNotIn("setTempWWsoll 46", self.boiler.commands)

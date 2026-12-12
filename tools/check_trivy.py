@@ -15,7 +15,7 @@ for result in report["Results"] or []:
     for vulnerability in result.get("Vulnerabilities") or []:
         if vulnerability.get("Severity") not in {"HIGH", "CRITICAL"}:
             continue
-        item = (vulnerability.get("VulnerabilityID"), vulnerability.get("PkgName"))
+        item = (vulnerability.get("VulnerabilityID"), vulnerability.get("PkgName"), result.get("Target", ""), vulnerability.get("InstalledVersion", ""), vulnerability.get("FixedVersion") or "no-fix")
         (fixable if vulnerability.get("FixedVersion") else unfixed).append(item)
 print(f"Fixable HIGH/CRITICAL: {len(fixable)}, unfixed HIGH/CRITICAL: {len(unfixed)}, secrets: {secrets}")
 for item in fixable:

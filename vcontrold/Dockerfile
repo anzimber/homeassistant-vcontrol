@@ -38,6 +38,10 @@ RUN apt-get -o Acquire::Retries=3 update && \
     DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
         libxml2 util-linux python3 python3-paho-mqtt ca-certificates && \
     apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+# The HA base includes the Go-built tempio utility. Vcontrol uses Bashio,
+# Python and sed, not tempio. Remove the unused executable from the runtime
+# filesystem rather than suppressing its dependency vulnerabilities.
+RUN rm -f /usr/bin/tempio
 COPY --from=compile /opt/vcontrol-install/ /
 COPY rootfs /
 # Keep sources in their historical tree for maintainers; don't let S6 start
