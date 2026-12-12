@@ -17,15 +17,15 @@ LABEL \
     org.opencontainers.image.licenses="Apache-2.0"
 
 ARG VCONTROLD_REPOSITORY=https://github.com/anzimber/vcontrold.git
-ARG VCONTROLD_REVISION=5668ad2ad69fc92a1447cf1ac2fb00a8630f2a03
+ARG VCONTROLD_REVISION=f6223f34bc558ca4c66704a4b4b7341f530f036e
 LABEL org.opencontainers.image.vcontrold.source="${VCONTROLD_REPOSITORY}" \
       org.opencontainers.image.vcontrold.revision="${VCONTROLD_REVISION}" \
       org.opencontainers.image.vcontrold.upstream-version="0.98.36"
 
 RUN \
-    apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --with-new-pkgs && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    apt-get -o Acquire::Retries=3 update && \
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 upgrade -y --with-new-pkgs && \
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
         build-essential \
         cmake \
         git \
