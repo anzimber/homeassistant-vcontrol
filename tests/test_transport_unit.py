@@ -45,6 +45,47 @@ class PollValidation(unittest.TestCase):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 self.parse(data)
 
+    def test_partial_and_targeted_retry(self):
+        for bad, reason in ((b"ERR\x1ferror", "read_error"),
+                            (b"OK\x1fnan", "invalid_numeric"),
+                            (b"OK\x1f\xff", "invalid_encoding")):
+            with self.subTest(reason=reason):
+                self.output.write_bytes(b"getA\x1f" + bad + b"\x1e\ndiagB\x1fOK\x1fgood\x1e\n")
+                report = transport.validate_poll(self.root, self.output)
+                self.assertEqual(report["values"], [["diagB", "good"]])
+                self.assertEqual(report["errors"], {"getA": reason})
+                transport.prepare_retry(self.root, report)
+                self.assertEqual((self.root / "retry/commands.txt").read_text(), "getA\n")
+                self.assertEqual((self.root / "retry/types.txt").read_text(), "getA\tFLOAT\n")
+                self.assertEqual((self.root / "retry/template.tmpl").read_bytes(),
+                                 b"$C1\x1f$E1\x1f$1\x1e\n")
+
+    def test_duplicate_is_never_published(self):
+        self.output.write_bytes(b"getA\x1fOK\x1f1\x1e\ngetA\x1fOK\x1f2\x1e\ndiagB\x1fOK\x1fgood\x1e\n")
+        report = transport.validate_poll(self.root, self.output)
+        self.assertEqual(report["values"], [["diagB", "good"]])
+        self.assertEqual(report["errors"], {"getA": "duplicate"})
+
+    def test_missing_isolated_but_foreign_rejected(self):
+        self.output.write_bytes(b"getA\x1fOK\x1f21\x1e\n")
+        report = transport.validate_poll(self.root, self.output)
+        self.assertEqual(report["errors"], {"diagB": "missing"})
+        self.output.write_bytes(b"getA\x1fOK\x1f21\x1e\nsetBad\x1fOK\x1fx\x1e\n")
+        with self.assertRaises(ValueError):
+            transport.validate_poll(self.root, self.output)
+
+    def test_failed_mqtt_retry_preserves_pending_diagnostics(self):
+        report = {"values": [["getA", "21"]], "errors": {"diagB": "read_error"}}
+        with redirect_stdout(io.StringIO()):
+            transport.group_status(self.root, report, "published", "full")
+            transport.group_status(self.root, {"values": [["diagB", "ok"]], "errors": {}},
+                                   "mqtt_failure", "retry")
+        status = json.loads((self.root / "status.json").read_text())
+        self.assertTrue(status["degraded"])
+        self.assertEqual(status["last_errors"], {"diagB": "read_error"})
+        self.assertEqual(status["mqtt_failures"], 1)
+        self.assertEqual(status["good_values"], 1)
+
     def test_insecure_credentials_rejected(self):
         path = self.root / "credentials"
         path.write_text("{}")

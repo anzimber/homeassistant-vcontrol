@@ -1,3 +1,7 @@
+## Poll diagnostics (1.17.1)
+
+Independent valid records are published even when a configured command fails. Ambiguous framing or unexpected command names reject the entire response; a SET readback remains strict. Failed commands in slower groups are retried separately on the default cadence, with backoff up to 900 seconds. The usual full-group cadence remains in effect. Retained JSON at `<mqtt_topic>/pollHealth<interval>` provides cumulative counters, last errors, degradation and timestamps. Counters reset on a fresh runtime; diagnostic messages do not refresh data heartbeats. A partial data publication keeps the group alive; a complete loss of data remains unhealthy. Last known values are not overwritten with zero or fabricated values.
+
 # Security and migration in 1.17.0
 
 - **Local XML:** Before updating, copy any custom files from the legacy Home Assistant vcontrold folder to the app configuration folder (vito.xml and vcontrold.xml). This app no longer mounts the whole Home Assistant configuration. Existing files in the dedicated app directory still work. Remote vcontrold needs no XML migration.

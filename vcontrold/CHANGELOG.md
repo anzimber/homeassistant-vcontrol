@@ -1,3 +1,10 @@
+## 1.17.1
+
+- Isolate failed, missing and duplicate poll records without publishing unvalidated values. Reject ambiguous framing and foreign commands; SET readback stays strict.
+- Retry failed commands in isolation with bounded backoff between scheduled full polls. Preserve valid retained values and never invent error values.
+- Publish per-group diagnostic JSON to `<mqtt_topic>/pollHealth<interval>`; separate read, protocol and MQTT failures, distinguish partial progress from total communication loss.
+- Maintain original MQTT measurement topics, security configuration and register XML.
+
 ## 1.17.0
 
 - Explicit MQTT SET allowlist, configurable rate limit and expiry; reject retained writes both at subscription and live delivery.

@@ -36,6 +36,7 @@ class Boiler(socketserver.ThreadingTCPServer):
         self.commands = []
         self.apply_setter = False
         self.fail_getter = False
+        self.failed_commands = set()
 
 
 class BoilerConnection(socketserver.StreamRequestHandler):
@@ -56,7 +57,7 @@ class BoilerConnection(socketserver.StreamRequestHandler):
                 if command.startswith("set") and self.server.apply_setter:
                     self.server.value = command.split(" ", 1)[1] + " Grad Celsius"
                     response = "OK"
-                if command.startswith("get") and self.server.fail_getter:
+                if command in self.server.failed_commands or (command.startswith("get") and self.server.fail_getter):
                     response = "ERR: command unknown"
                 self.wfile.write((response + "\nvctrld>").encode())
         except (BrokenPipeError, ConnectionResetError):
@@ -141,13 +142,74 @@ class RuntimeTests(unittest.TestCase):
                 return False
         wait_for(ready)
 
-    def read_message(self, topic="openv/getTempA"):
+    def read_message(self, topic="openv/getTempA", seconds=8):
         result = subprocess.run(
-            ["mosquitto_sub", "-h", "127.0.0.1", "-t", topic, "-C", "1", "-W", "8"],
-            capture_output=True, text=True, timeout=10,
+            ["mosquitto_sub", "-h", "127.0.0.1", "-t", topic, "-C", "1", "-W", str(seconds)],
+            capture_output=True, text=True, timeout=seconds + 2,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.rstrip("\n")
+
+    def test_partial_poll_publishes_good_values_and_retries_only_bad(self):
+        self.options["commands"] = ["getTempA:FLOAT:3600", "getError0:STRING:3600"]
+        self.options["vcontrol_host"] = "boiler.test"
+        self.write_options()
+        result = self.run_script("vcontrold/run", env={"TAIL_BIN": "/bin/true"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.options["vcontrol_host"] = "127.0.0.1"
+        self.write_options()
+        self.start_broker()
+        self.boiler.failed_commands.add("getError0")
+        _, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")
+        self.assertEqual(self.read_message(), "21.500000")
+        wait_for(lambda: "Partial poll" in log.read_text())
+        status = json.loads(self.read_message("openv/pollHealth3600"))
+        self.assertTrue(status["degraded"])
+        self.assertIn("getError0", status["last_errors"])
+        self.boiler.failed_commands.clear()
+        self.assertEqual(self.read_message("openv/getError0"), self.boiler.value)
+        self.assertEqual(self.boiler.commands.count("getTempA"), 1)
+        self.assertGreaterEqual(self.boiler.commands.count("getError0"), 2)
+        wait_for(lambda: not json.loads(self.read_message("openv/pollHealth3600"))["degraded"])
+
+    def test_partial_retry_broker_outage_keeps_unpublished_commands(self):
+        self.options.update(refresh=3, commands=["getTempA:FLOAT:3600",
+                            "getError0:STRING:3600", "getError1:STRING:3600"],
+                            vcontrol_host="boiler.test")
+        self.write_options()
+        result = self.run_script("vcontrold/run", env={"TAIL_BIN": "/bin/true"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.options["vcontrol_host"] = "127.0.0.1"
+        self.write_options()
+        self.start_broker()
+        self.boiler.failed_commands.update(("getError0", "getError1"))
+        _, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")
+        status = json.loads(self.read_message("openv/pollHealth3600"))
+        self.assertTrue(status["degraded"])
+        self.broker.terminate()
+        self.broker.wait(timeout=3)
+        self.boiler.failed_commands.remove("getError0")
+        wait_for(lambda: "MQTT publication failed" in log.read_text(), seconds=35)
+        retry = Path("/run/vcontrold/poll_groups/3600/retry/commands.txt")
+        self.assertEqual(set(retry.read_text().splitlines()), {"getError0", "getError1"})
+        self.start_broker()
+        # The failed publication doubles the retry delay from 3 to 6 seconds.
+        # The subsequent partial retry doubles it again to 12 seconds.
+        # Observe both retries with a deadline longer than the expected backoff;
+        # do not change the production scheduler just to satisfy an 8s test.
+        self.assertEqual(self.read_message("openv/getError0", seconds=20), self.boiler.value)
+        status_path = Path("/run/vcontrold/poll_groups/3600/status.json")
+        wait_for(lambda: json.loads(status_path.read_text())["last_outcome"] == "published"
+                 and json.loads(status_path.read_text())["last_errors"] == {"getError1": "read_error"},
+                 seconds=10)
+        wait_for(lambda: retry.read_text().splitlines() == ["getError1"], seconds=10)
+        self.boiler.failed_commands.clear()
+        self.assertEqual(self.read_message("openv/getError1", seconds=30), self.boiler.value)
+        wait_for(lambda: not json.loads(self.read_message("openv/pollHealth3600"))["degraded"])
+        self.assertEqual(self.boiler.commands.count("getTempA"), 1)
+        self.assertGreaterEqual(self.boiler.commands.count("getError0"), 3)
+        self.assertGreaterEqual(self.boiler.commands.count("getError1"), 4)
+        self.assertFalse(retry.exists())
 
     def test_publisher_reports_broker_failure_and_recovers(self):
         process, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_pub/run"], "pub")
