@@ -2,7 +2,7 @@ name: Builder
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'security/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -44,8 +44,6 @@ jobs:
           build-args: |
             BUILD_ARCH=${{ matrix.arch }}
             BUILD_VERSION=ci
-          cache-from: type=gha,scope=vcontrol-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=vcontrol-${{ matrix.arch }}
       - name: Record installed Debian packages
         run: docker run --rm --entrypoint dpkg-query vcontrol-audit:local -W
       - name: Run regression and runtime tests
