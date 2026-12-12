@@ -281,6 +281,27 @@ class RuntimeTests(unittest.TestCase):
         wait_for(lambda: "Ignoring rate-limited setter" in log.read_text())
         self.assertNotIn("setTempWWsoll 46", self.boiler.commands)
 
+    def test_setter_spacing_starts_at_dispatch_after_lock_wait(self):
+        self.options.update(setter_min_interval=2, lock_timeout=10)
+        self.write_options()
+        self.start_broker()
+        _, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")
+        wait_for(lambda: Path("/run/vcontrold/subscriber_alive").exists())
+        lock = subprocess.Popen(["flock", "/run/vcontrold/io.lock", "sleep", "3"])
+        try:
+            time.sleep(0.2)
+            self.send_setter()
+            wait_for(lambda: "Received authorized setter" in log.read_text())
+            lock.wait(timeout=6)
+            wait_for(lambda: "setTempWWsoll 45" in self.boiler.commands)
+            subprocess.run(["mosquitto_pub", "-t", "openv/setTempWWsoll", "-m", "46"], check=True)
+            wait_for(lambda: "Ignoring rate-limited setter" in log.read_text())
+            self.assertNotIn("setTempWWsoll 46", self.boiler.commands)
+        finally:
+            if lock.poll() is None:
+                lock.terminate()
+                lock.wait()
+
     def test_unauthorized_setter_is_rejected(self):
         self.start_broker()
         _, log = self.start(["bashio", "/usr/local/lib/vcontrol/services/vclient_sub/run"], "sub")

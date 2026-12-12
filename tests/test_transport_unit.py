@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from contextlib import redirect_stdout
 
 PATH = Path(__file__).resolve().parents[1] / "vcontrold/rootfs/etc/services.d/mqtt_transport.py"
@@ -50,6 +51,32 @@ class PollValidation(unittest.TestCase):
         path.chmod(0o644)
         with self.assertRaises(ValueError):
             transport.settings(path)
+
+
+class SubscriberRecovery(unittest.TestCase):
+    def test_rejected_connack_leaves_transport_for_credential_refresh(self):
+        class Reason:
+            is_failure = True
+
+        class Client:
+            def connect(self, *_args, **_kwargs):
+                pass
+
+            def loop_start(self):
+                self.on_connect(self, None, None, Reason(), None)
+
+            def disconnect(self):
+                pass
+
+            def loop_stop(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as directory:
+            heartbeat = Path(directory) / "subscriber_alive"
+            with patch.object(transport, "make_client", return_value=(None, Client())):
+                with self.assertRaises(RuntimeError):
+                    transport.subscribe(dict(host="localhost", port=1883), heartbeat)
+            self.assertFalse(heartbeat.exists())
 
 
 if __name__ == "__main__":

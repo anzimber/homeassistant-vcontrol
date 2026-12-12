@@ -169,10 +169,12 @@ def subscribe(config, heartbeat):
     path = Path(heartbeat)
     path.unlink(missing_ok=True)
     ready = threading.Event()
+    rejected = threading.Event()
     last = 0.0
 
     def on_connect(c, _userdata, _flags, reason, _props):
         if reason.is_failure:
+            rejected.set()
             return
         c.subscribe(config["topic"] + "/+", options=mqtt.SubscribeOptions(
             qos=1, noLocal=True, retainAsPublished=True, retainHandling=2
@@ -182,6 +184,8 @@ def subscribe(config, heartbeat):
         if reasons and all(not reason.is_failure for reason in reasons):
             ready.set()
             path.touch()
+        else:
+            rejected.set()
 
     def on_disconnect(_c, _u, _flags, _reason, _p):
         ready.clear()
@@ -214,10 +218,14 @@ def subscribe(config, heartbeat):
     try:
         client.connect(config["host"], config["port"], keepalive=30)
         client.loop_start()
-        while True:
-            if ready.wait(1):
+        disconnected_since = time.monotonic()
+        while not rejected.wait(1):
+            if ready.is_set():
                 path.touch()
-                time.sleep(1)
+                disconnected_since = time.monotonic()
+            elif time.monotonic() - disconnected_since >= 30:
+                raise TimeoutError("MQTT subscriber reconnect timeout")
+        raise RuntimeError("MQTT subscriber connection or subscription rejected")
     finally:
         client.disconnect()
         client.loop_stop()
