@@ -1,3 +1,14 @@
+## 1.17.0
+
+- Explicit MQTT SET allowlist, configurable rate limit and expiry; reject retained writes both at subscription and live delivery.
+- Persistent MQTT v5 QoS 1 publisher with broker acknowledgements, private 0600 credentials, optional certificate-verified TLS.
+- Validate complete poll responses against configured commands and types; bound input sizes, polling, writes, readback and lock acquisition.
+- Remove broad Home Assistant configuration mount. Local installations using legacy XML must copy it to the app configuration directory before upgrading. Remote daemon installations are unaffected.
+- Use S6-RC supervision, per-group and subscriber health checks, multi-stage build and digest-pinned base image.
+- Add custom AppArmor profile, CI security scan and SBOM, gated signed image publishing, weekly clean security rebuilds.
+- Remove unused base-image tempio executable to eliminate its Go dependency exposure; retain full vulnerability reporting.
+- No changes to the external vcontrold daemon or bundled register XML.
+
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
 ## 1.16.0

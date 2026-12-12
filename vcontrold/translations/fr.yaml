@@ -1,4 +1,25 @@
 configuration:
+  allowed_setters:
+    name: "Commandes autorisées"
+    description: "Liste explicite des commandes set autorisées. Liste vide pour interdire les écritures."
+  setter_min_interval:
+    name: "Intervalle minimal des écritures"
+    description: "Secondes entre commandes autorisées (1 par défaut)."
+  mqtt_tls:
+    name: "MQTT TLS"
+    description: "Activer TLS avec vérification du certificat et du nom d’hôte."
+  mqtt_ca_file:
+    name: "Fichier CA MQTT"
+    description: "Fichier CA facultatif dans le dossier de configuration de l’app."
+  poll_timeout:
+    name: "Délai de lecture"
+    description: "Durée maximale du cycle de lecture (120 secondes au maximum par défaut)."
+  setter_timeout:
+    name: "Délai d’écriture"
+    description: "Durée maximale de l’écriture ou de la vérification (20 secondes au maximum par défaut)."
+  lock_timeout:
+    name: "Délai de verrouillage"
+    description: "Attente maximale du verrou partagé (45 secondes par défaut)."
   serial_device:
     name: "Adaptateur série Optolink/UART"
     description: "Seul le périphérique série choisi est accessible. Laisser vide en mode distant ou Optolink réseau."

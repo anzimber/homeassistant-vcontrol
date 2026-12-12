@@ -1,0 +1,51 @@
+#include <tunables/global>
+
+profile vcontrold flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  # S6/Bashio, Python and the serial/network daemon run in the same container.
+  # Keep the standard container file baseline while explicitly excluding
+  # sensitive host paths and unnecessary capabilities. Supervisor device
+  # cgroups and read-only mounts are an additional independent boundary.
+  file,
+  capability chown,
+  capability dac_override,
+  capability fowner,
+  capability fsetid,
+  capability kill,
+  capability setuid,
+  capability setgid,
+  capability setpcap,
+  capability sys_chroot,
+  capability net_bind_service,
+  signal,
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  network unix stream,
+  network unix dgram,
+  /init ix,
+  /bin/** ix,
+  /sbin/** ix,
+  /usr/bin/** ix,
+  /usr/sbin/** ix,
+  /usr/lib/bashio/** ix,
+  /usr/local/lib/vcontrol/** rix,
+  /run/{s6,s6-rc*,service}/** ix,
+  /package/** ix,
+  /command/** ix,
+  /etc/s6-overlay/** rwix,
+  /run/{,**} rwk,
+  /tmp/** rwk,
+  /data/** rw,
+  /dev/tty rw,
+  deny /homeassistant/{,**} rwklx,
+  deny /config/{,**} wklx,
+  deny /dev/{mem,kmem,port} rw,
+  deny /proc/sys/** w,
+  deny /sys/** w,
+  deny /var/run/docker.sock rw,
+  deny /run/docker.sock rw,
+  deny mount,
+  deny ptrace,
+}

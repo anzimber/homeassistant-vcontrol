@@ -1,4 +1,25 @@
 configuration:
+  allowed_setters:
+    name: "Allowed setters"
+    description: "Explicit list of permitted set commands. Empty list disables writes."
+  setter_min_interval:
+    name: "Setter minimum interval"
+    description: "Seconds between accepted setters. Default 1."
+  mqtt_tls:
+    name: "MQTT TLS"
+    description: "Enable TLS with CA and hostname verification."
+  mqtt_ca_file:
+    name: "MQTT CA file"
+    description: "Optional CA file path within the app configuration directory."
+  poll_timeout:
+    name: "Poll timeout"
+    description: "Maximum read cycle duration in seconds (default at most 120)."
+  setter_timeout:
+    name: "Setter timeout"
+    description: "Maximum setter or readback duration (default at most 20 seconds)."
+  lock_timeout:
+    name: "Lock timeout"
+    description: "Maximum wait for the shared I/O lock (default 45 seconds)."
   serial_device:
     name: "Serial Optolink/UART adapter"
     description: "Only the selected serial device is mapped. Leave unset for remote vcontrold or network Optolink."

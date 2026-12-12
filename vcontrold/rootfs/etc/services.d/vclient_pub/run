@@ -1,79 +1,78 @@
 #!/usr/bin/with-contenv bashio
 # Poll due command groups serially and publish their values to retained MQTT topics.
 
-declare -r services_dir="${SERVICES_DIR:-/etc/services.d}"
+declare -r services_dir="${SERVICES_DIR:-/usr/local/lib/vcontrol/services}"
 declare -r runtime_dir="${RUNTIME_DIR:-/run/vcontrold}"
 declare -r groups_dir="${runtime_dir}/poll_groups"
 declare -r runtime_output_file="${runtime_dir}/values.txt"
-declare -r separator=$'\037'
-declare interval group_dir commands_file template_file expected record command status value exitcode published failed now
+declare interval group_dir commands_file template_file now
 declare -A next_due=()
 
 source "${services_dir}/get_vcontrold_settings.sh"
 source "${services_dir}/get_mqtt_settings.sh"
 umask 077
 
-publish_group_locked() {
-    local group_interval=$1
-    local group_path=$2
-    local group_commands_file="${group_path}/commands.txt"
-    local group_template_file="${group_path}/template.tmpl"
-    local local_expected local_published local_failed local_record local_command local_status local_value local_exitcode
-    local local_poll_success=0
-
-    rm -f "${runtime_output_file}"
-    if timeout --kill-after=5 "${COMMAND_TIMEOUT}" \
-        vclient -h "${VCONTROL_HOST}" -p "${VCONTROL_PORT}" -f "${group_commands_file}" \
-        -t "${group_template_file}" -o "${runtime_output_file}"; then
-        local_published=0
-        local_failed=0
-        local_expected=$(wc -l < "${group_commands_file}")
-        while IFS= read -r -d $'\036' local_record; do
-            local_record=${local_record#$'\n'}
-            local_command=${local_record%%"${separator}"*}
-            local_record=${local_record#*"${separator}"}
-            local_status=${local_record%%"${separator}"*}
-            local_value=${local_record#*"${separator}"}
-
-            if [[ ! "${local_command}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ || "${local_status}" != OK || "${local_value}" == *"${separator}"* ]]; then
-                bashio::log.warning "Invalid or failed vcontrold response for ${local_command}: ${local_status}"
-                local_failed=1
-                continue
-            fi
-
-            if timeout --kill-after=5 10 mosquitto_pub -h "${MQTT_HOST}" -p "${MQTT_PORT}" \
-                "${MQTT_AUTH_ARGS[@]}" -q 1 -r -t "${MQTT_TOPIC}/${local_command}" -m "${local_value}"; then
-                ((local_published+=1))
-                touch "${runtime_dir}/last_success"
-            else
-                bashio::log.error "MQTT publication failed for ${local_command}; retrying on the next poll."
-                local_failed=1
-                source "${services_dir}/get_mqtt_settings.sh"
-                break
-            fi
-        done < "${runtime_output_file}"
-        if (( local_failed == 0 && local_published == local_expected && local_published > 0 )); then
-            bashio::log.info "Published ${local_published} values to MQTT (interval ${group_interval}s)."
-            touch "${group_path}/last_success"
-            local_poll_success=1
-        else
-            bashio::log.warning "Incomplete poll at ${group_interval}s: published ${local_published}/${local_expected} values."
-        fi
-    else
-        local_exitcode=$?
-        if [[ "${local_exitcode}" == 124 || "${local_exitcode}" == 137 ]]; then
-            bashio::log.error "vclient read timed out after ${COMMAND_TIMEOUT}s for ${group_interval}s group; retrying when due."
-        else
-            bashio::log.error "vclient read failed with exit code ${local_exitcode} for ${group_interval}s group; retrying when due."
-        fi
+stop_publisher() {
+    if [[ -n "${publisher_pid:-}" ]]; then
+        kill "${publisher_pid}" 2>/dev/null || true
+        wait "${publisher_pid}" 2>/dev/null || true
     fi
+    if [[ -n "${publisher_in:-}" ]]; then exec {publisher_in}>&-; fi
+    if [[ -n "${publisher_out:-}" ]]; then exec {publisher_out}<&-; fi
+    unset publisher_pid publisher_in publisher_out
+}
+cleanup() {
+    stop_publisher
+    rm -f -- "${MQTT_SETTINGS_FILE:-}"
+}
+trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap '' PIPE
 
-    (( local_poll_success == 1 ))
+mqtt_publish_batch() {
+    local batch=$1 reply
+    if [[ -z "${publisher_pid:-}" ]]; then
+        coproc PUBLISHER { exec 9>&-; exec python3 "${MQTT_HELPER}" publish "${MQTT_SETTINGS_FILE}"; }
+        publisher_pid=$!
+        exec {publisher_in}>&"${PUBLISHER[1]}"
+        exec {publisher_out}<&"${PUBLISHER[0]}"
+    fi
+    if printf '%s\n' "${batch}" >&"${publisher_in}" && \
+        IFS= read -r -t 25 -u "${publisher_out}" reply && [[ "${reply}" == OK ]]; then
+        return 0
+    fi
+    stop_publisher
+    return 1
+}
+
+publish_group_locked() {
+    local group_interval=$1 group_path=$2 batch local_expected
+    rm -f "${runtime_output_file}"
+    if ! timeout --kill-after=5 "${POLL_TIMEOUT}" vclient \
+        -h "${VCONTROL_HOST}" -p "${VCONTROL_PORT}" -f "${group_path}/commands.txt" \
+        -t "${group_path}/template.tmpl" -o "${runtime_output_file}"; then
+        bashio::log.error "vclient read failed or timed out after ${POLL_TIMEOUT}s for ${group_interval}s group; retrying when due."
+        return 1
+    fi
+    if ! batch=$(python3 "${MQTT_HELPER}" parse "${group_path}" "${runtime_output_file}"); then
+        bashio::log.warning "Invalid or incomplete vcontrold response for ${group_interval}s group; no values published."
+        return 1
+    fi
+    local_expected=$(wc -l < "${group_path}/commands.txt")
+    if ! mqtt_publish_batch "${batch}"; then
+        bashio::log.error "MQTT publication failed for ${group_interval}s group; retrying on the next poll."
+        source "${services_dir}/get_mqtt_settings.sh"
+        return 1
+    fi
+    touch "${runtime_dir}/last_success" "${group_path}/last_success"
+    bashio::log.info "Published ${local_expected} values to MQTT (interval ${group_interval}s)."
+    return 0
 }
 
 # Serialize polling and its MQTT publication with SET + immediate readback.
 publish_group() {
-    flock -x 9 || return 1
+    flock -x -w "${LOCK_TIMEOUT}" 9 || return 1
     publish_group_locked "$@"
 } 9>"${runtime_dir}/io.lock"
 

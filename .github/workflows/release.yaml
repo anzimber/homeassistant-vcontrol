@@ -1,0 +1,185 @@
+name: Signed GHCR security release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: Exact app version from config.yaml (stable release)
+        type: string
+        required: true
+  schedule:
+    - cron: '30 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vcontrol-release
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/anzimber/homeassistant-vcontrol
+
+jobs:
+  prepare:
+    if: github.repository == 'anzimber/homeassistant-vcontrol' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate release version
+        id: version
+        env:
+          REQUESTED: ${{ inputs.release_version }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          version=$(sed -n 's/^version: "\([0-9][0-9.]*\)"$/\1/p' vcontrold/config.yaml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$EVENT" == workflow_dispatch ]]; then
+            [[ "$REQUESTED" == "$version" ]]
+            tag=$version
+          else
+            tag="security-candidate-${GITHUB_RUN_ID}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    name: Build, test and stage ${{ matrix.arch }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            platform: linux/amd64
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
+      - name: Build image
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./vcontrold
+          platforms: ${{ matrix.platform }}
+          load: true
+          pull: true
+          no-cache: true
+          tags: vcontrol-audit:local
+          build-args: |
+            BUILD_ARCH=${{ matrix.arch }}
+            BUILD_VERSION=${{ needs.prepare.outputs.version }}
+      - name: Record installed Debian packages
+        run: docker run --rm --entrypoint dpkg-query vcontrol-audit:local -W > packages.txt
+      - name: Load enforcing AppArmor profile (AMD64)
+        if: matrix.arch == 'amd64'
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y apparmor
+          sudo apparmor_parser -r -W vcontrold/apparmor.txt
+          echo TEST_APPARMOR_PROFILE=vcontrold >> "$GITHUB_ENV"
+      - name: Run regression and runtime tests
+        run: bash tools/ci_validate.sh
+      - name: Scan image with Trivy (full report)
+        id: trivy
+        if: always() && steps.image.outcome == 'success'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: vcontrol-audit:local
+          format: json
+          output: trivy.json
+          scanners: vuln,secret
+          ignore-unfixed: false
+          exit-code: '0'
+          timeout: 10m
+          version: v0.76.0
+      - name: Generate CycloneDX SBOM
+        id: sbom
+        if: always() && steps.trivy.outcome == 'success'
+        run: trivy image --format cyclonedx --output sbom.cdx.json vcontrol-audit:local
+      - name: Upload scan and SBOM
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-security-${{ matrix.arch }}
+          path: |
+            trivy.json
+            sbom.cdx.json
+            packages.txt
+          if-no-files-found: error
+      - name: Security release gate
+        if: always() && steps.trivy.outcome == 'success' && steps.sbom.outcome == 'success'
+        run: python3 tools/check_trivy.py trivy.json
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Publish and sign the exact tested architecture image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          ref="$IMAGE:stage-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$ARCH"
+          docker tag vcontrol-audit:local "$ref"
+          docker push "$ref"
+          digest=$(docker buildx imagetools inspect "$ref" | awk '/^Digest:/{print $2;exit}')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          cosign sign --yes "$IMAGE@$digest"
+          cosign attest --yes --type cyclonedx --predicate sbom.cdx.json "$IMAGE@$digest"
+
+  manifest:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Verify architecture signatures and publish manifest
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$TAG" >/dev/null 2>&1; then
+            echo "Refusing to overwrite an existing version or candidate tag"
+            exit 1
+          fi
+          refs=()
+          for arch in amd64 aarch64; do
+            staged="$IMAGE:stage-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$arch"
+            digest=$(docker buildx imagetools inspect "$staged" | awk '/^Digest:/{print $2;exit}')
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            ref="$IMAGE@$digest"
+            cosign verify --certificate-identity "https://github.com/anzimber/homeassistant-vcontrol/.github/workflows/release.yaml@refs/heads/main" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref"
+            refs+=("$ref")
+          done
+          docker buildx imagetools create --tag "$IMAGE:$TAG" "${refs[@]}"
+          digest=$(docker buildx imagetools inspect "$IMAGE:$TAG" | awk '/^Digest:/{print $2;exit}')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          cosign sign --yes "$IMAGE@$digest"
+          cosign verify --certificate-identity "https://github.com/anzimber/homeassistant-vcontrol/.github/workflows/release.yaml@refs/heads/main" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$IMAGE@$digest"

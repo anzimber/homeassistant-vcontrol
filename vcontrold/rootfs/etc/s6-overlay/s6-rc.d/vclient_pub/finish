@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/local/lib/vcontrol/services/vclient_pub/finish "$@"

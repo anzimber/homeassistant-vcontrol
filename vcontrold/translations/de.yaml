@@ -1,4 +1,25 @@
 configuration:
+  allowed_setters:
+    name: "Erlaubte Schreibbefehle"
+    description: "Explizite Liste erlaubter set-Befehle. Leere Liste sperrt alle Schreibbefehle."
+  setter_min_interval:
+    name: "Mindestabstand zwischen Schreibbefehlen"
+    description: "Sekunden zwischen erlaubten Schreibbefehlen. Standard 1."
+  mqtt_tls:
+    name: "MQTT TLS"
+    description: "TLS mit Zertifikats- und Hostnamenprüfung aktivieren."
+  mqtt_ca_file:
+    name: "MQTT CA-Datei"
+    description: "Optionaler CA-Pfad im App-Konfigurationsordner."
+  poll_timeout:
+    name: "Lese-Timeout"
+    description: "Maximale Dauer eines Lesezyklus in Sekunden (Standard höchstens 120)."
+  setter_timeout:
+    name: "Schreib-Timeout"
+    description: "Maximale Dauer eines Schreibbefehls oder Readbacks (Standard höchstens 20 Sekunden)."
+  lock_timeout:
+    name: "Sperr-Timeout"
+    description: "Maximale Wartezeit auf die gemeinsame I/O-Sperre (Standard 45 Sekunden)."
   serial_device:
     name: "Serieller Optolink-/UART-Adapter"
     description: "Nur das gewählte serielle Gerät wird freigegeben. Bei Remote-vcontrold oder Netzwerk-Optolink leer lassen."

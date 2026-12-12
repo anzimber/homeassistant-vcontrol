@@ -33,6 +33,7 @@ jobs:
           persist-credentials: false
       - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
       - name: Build image
+        id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./vcontrold
@@ -45,12 +46,43 @@ jobs:
             BUILD_ARCH=${{ matrix.arch }}
             BUILD_VERSION=ci
       - name: Record installed Debian packages
-        run: docker run --rm --entrypoint dpkg-query vcontrol-audit:local -W
-      - name: Run regression and runtime tests
+        run: docker run --rm --entrypoint dpkg-query vcontrol-audit:local -W > packages.txt
+      - name: Load enforcing AppArmor profile (AMD64)
+        if: matrix.arch == 'amd64'
         run: |
-          bash tests/run.sh
-          docker build -f tests/Dockerfile -t vcontrol-audit:tests .
-          docker run --rm --cap-drop NET_RAW --cap-drop MKNOD --cap-drop AUDIT_WRITE --cap-drop SETFCAP vcontrol-audit:tests
-          bash tests/container_smoke.sh
-          docker run --rm --entrypoint bash vcontrol-audit:tests -c \
-            'shellcheck -s bash -e SC1091,SC2034 /etc/services.d/*.sh /etc/services.d/*/run /etc/services.d/*/finish'
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y apparmor
+          sudo apparmor_parser -r -W vcontrold/apparmor.txt
+          echo TEST_APPARMOR_PROFILE=vcontrold >> "$GITHUB_ENV"
+      - name: Run regression and runtime tests
+        run: bash tools/ci_validate.sh
+      - name: Scan image with Trivy (full report)
+        id: trivy
+        if: always() && steps.image.outcome == 'success'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: vcontrol-audit:local
+          format: json
+          output: trivy.json
+          scanners: vuln,secret
+          ignore-unfixed: false
+          exit-code: '0'
+          timeout: 10m
+          version: v0.76.0
+      - name: Generate CycloneDX SBOM
+        id: sbom
+        if: always() && steps.trivy.outcome == 'success'
+        run: trivy image --format cyclonedx --output sbom.cdx.json vcontrol-audit:local
+      - name: Upload scan and SBOM
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-${{ matrix.arch }}
+          path: |
+            trivy.json
+            sbom.cdx.json
+            packages.txt
+          if-no-files-found: error
+      - name: Security release gate
+        if: always() && steps.trivy.outcome == 'success' && steps.sbom.outcome == 'success'
+        run: python3 tools/check_trivy.py trivy.json

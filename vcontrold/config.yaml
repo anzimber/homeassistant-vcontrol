@@ -1,7 +1,8 @@
 # https://contributors.home-assistant.io/apps/reference/configuration/
 name: Vcontrol add-on
-version: "1.16.0"
+version: "1.17.0"
 breaking_versions:
+  - "1.17.0"
   - "1.16.0"
 slug: vcontrold
 description: MQTT bridge for Viessmann vcontrold
@@ -17,6 +18,42 @@ options:
   device_id: "2098"
   mqtt_topic: "openv"
   debug: false
+  allowed_setters:
+    - setTempWWsoll
+    - setNeigungM1
+    - setNeigungM2
+    - setNiveauM1
+    - setNiveauM2
+    - setTempRaumNorSollM1
+    - setTempRaumNorSollM2
+    - setTempRaumRedSollM1
+    - setTempRaumRedSollM2
+    - setBetriebArtM1
+    - setBetriebArtM2
+    - setTempPartyM1
+    - setTempPartyM2
+    - setBetriebPartyM1
+    - setBetriebPartyM2
+    - setPumpeStatusZirku
+    - setVitoBetriebsartHK1
+    - setVitoBetriebsartHK2
+    - setVitoKennlinieNeigungHK1
+    - setVitoKennlinieNeigungHK2
+    - setVitoKennlinieNiveauHK1
+    - setVitoKennlinieNiveauHK2
+    - setTempReduRaumHC1
+    - setTempReduRaumHC2
+    - setPartybetriebHK1
+    - setPartybetriebHK2
+    - setSparbetriebHK1
+    - setSparbetriebHK2
+    - setTempRaumNormalSollHK1
+    - setTempRaumNormalSollHK2
+    - setTempPartySollHK1
+    - setTempPartySollHK2
+    - setTempWWSoll
+  setter_min_interval: 1
+  mqtt_tls: false
   commands:
     - getTempA:FLOAT
     - getTempWWist:FLOAT
@@ -60,6 +97,9 @@ schema:
   serial_device: "device(subsystem=tty)?"
   refresh: "int(1,86400)"
   command_timeout: "int(1,3600)?"
+  poll_timeout: "int(1,600)?"
+  setter_timeout: "int(1,120)?"
+  lock_timeout: "int(1,600)?"
   device_id: "str"
   vcontrol_host: "str?"
   vcontrol_port: "port?"
@@ -67,6 +107,11 @@ schema:
   mqtt_port: "port?"
   mqtt_user: "str?"
   mqtt_password: "password?"
+  mqtt_tls: "bool?"
+  mqtt_ca_file: "str?"
+  setter_min_interval: "int(0,60)?"
+  allowed_setters:
+    - "str"
   mqtt_topic: "str"
   debug: "bool?"
   commands:
@@ -81,6 +126,3 @@ services:
 map:
   - type: app_config
     read_only: true
-  - type: homeassistant_config
-    read_only: true
-    path: /homeassistant

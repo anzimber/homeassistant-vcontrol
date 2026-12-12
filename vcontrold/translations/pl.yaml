@@ -1,4 +1,25 @@
 configuration:
+  allowed_setters:
+    name: "Dozwolone polecenia zapisu"
+    description: "Jawna lista dozwolonych poleceń set. Pusta lista blokuje zapis."
+  setter_min_interval:
+    name: "Minimalny odstęp zapisu"
+    description: "Sekundy między poleceniami zapisu (domyślnie 1)."
+  mqtt_tls:
+    name: "MQTT TLS"
+    description: "Włącz TLS z weryfikacją certyfikatu i nazwy hosta."
+  mqtt_ca_file:
+    name: "Plik CA MQTT"
+    description: "Opcjonalny plik CA w katalogu konfiguracji aplikacji."
+  poll_timeout:
+    name: "Limit czasu odczytu"
+    description: "Maksymalny czas cyklu odczytu (domyślnie do 120 sekund)."
+  setter_timeout:
+    name: "Limit czasu zapisu"
+    description: "Maksymalny czas zapisu lub odczytu zwrotnego (domyślnie do 20 sekund)."
+  lock_timeout:
+    name: "Limit blokady"
+    description: "Maksymalny czas oczekiwania na blokadę (domyślnie 45 sekund)."
   serial_device:
     name: "Adapter szeregowy Optolink/UART"
     description: "Dostęp tylko do wybranego urządzenia. Pozostaw puste dla zdalnego vcontrold lub sieciowego Optolink."
